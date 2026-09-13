@@ -29,11 +29,12 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 @HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel
+@Inject
+constructor(
     private val appPreferences: AppPreferences,
     private val mpvSynchronizationConfigStore: MpvSynchronizationConfigStore,
-) :
-    ViewModel() {
+) : ViewModel() {
     private val _state = MutableStateFlow(SettingsState())
     val state = _state.asStateFlow()
 
@@ -175,6 +176,18 @@ class SettingsViewModel @Inject constructor(
                                             ),
                                     ),
                                     PreferenceGroup(
+                                        preferences =
+                                            listOf(
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.show_user_picker_on_startup,
+                                                    supportedDeviceTypes = listOf(DeviceType.TV),
+                                                    backendPreference =
+                                                        appPreferences.showUserPickerOnStartup,
+                                                )
+                                            )
+                                    ),
+                                    PreferenceGroup(
                                         nameStringResource = R.string.home,
                                         preferences =
                                             listOf(
@@ -259,10 +272,12 @@ class SettingsViewModel @Inject constructor(
                                         preferences =
                                             listOf(
                                                 PreferenceSelect(
-                                                    nameStringResource = R.string.pref_player_backend,
-                                                    backendPreference = appPreferences.playerBackend,
+                                                    nameStringResource =
+                                                        R.string.pref_player_backend,
+                                                    backendPreference =
+                                                        appPreferences.playerBackend,
                                                     options = R.array.player_backends,
-                                                    optionValues = R.array.player_backends
+                                                    optionValues = R.array.player_backends,
                                                 ),
                                                 PreferenceCategory(
                                                     nameStringResource = R.string.mpv_options,
@@ -270,7 +285,11 @@ class SettingsViewModel @Inject constructor(
                                                         viewModelScope.launch {
                                                             eventsChannel.send(
                                                                 SettingsEvent.NavigateToSettings(
-                                                                    intArrayOf(R.string.settings_category_player, it.nameStringResource)
+                                                                    intArrayOf(
+                                                                        R.string
+                                                                            .settings_category_player,
+                                                                        it.nameStringResource,
+                                                                    )
                                                                 )
                                                             )
                                                         }
@@ -282,72 +301,113 @@ class SettingsViewModel @Inject constructor(
                                                                     listOf(
                                                                         PreferenceSelect(
                                                                             nameStringResource =
-                                                                                R.string.pref_player_mpv_hwdec,
+                                                                                R.string
+                                                                                    .pref_player_mpv_hwdec,
                                                                             backendPreference =
-                                                                                appPreferences.playerMpvHwdec,
-                                                                            options = R.array.mpv_hwdec,
-                                                                            optionValues = R.array.mpv_hwdec,
+                                                                                appPreferences
+                                                                                    .playerMpvHwdec,
+                                                                            options =
+                                                                                R.array.mpv_hwdec,
+                                                                            optionValues =
+                                                                                R.array.mpv_hwdec,
                                                                         ),
                                                                         PreferenceSelect(
                                                                             nameStringResource =
-                                                                                R.string.pref_player_mpv_vo,
-                                                                            backendPreference = appPreferences.playerMpvVo,
-                                                                            options = R.array.mpv_vos,
-                                                                            optionValues = R.array.mpv_vos,
+                                                                                R.string
+                                                                                    .pref_player_mpv_vo,
+                                                                            backendPreference =
+                                                                                appPreferences
+                                                                                    .playerMpvVo,
+                                                                            options =
+                                                                                R.array.mpv_vos,
+                                                                            optionValues =
+                                                                                R.array.mpv_vos,
                                                                         ),
                                                                         PreferenceSelect(
                                                                             nameStringResource =
-                                                                                R.string.pref_player_mpv_ao,
-                                                                            backendPreference = appPreferences.playerMpvAo,
-                                                                            options = R.array.mpv_aos,
-                                                                            optionValues = R.array.mpv_aos,
+                                                                                R.string
+                                                                                    .pref_player_mpv_ao,
+                                                                            backendPreference =
+                                                                                appPreferences
+                                                                                    .playerMpvAo,
+                                                                            options =
+                                                                                R.array.mpv_aos,
+                                                                            optionValues =
+                                                                                R.array.mpv_aos,
+                                                                        ),
+                                                                    )
+                                                            ),
+                                                            PreferenceGroup(
+                                                                preferences =
+                                                                    listOf(
+                                                                        PreferenceMpvSynchronization(
+                                                                            nameStringResource =
+                                                                                R.string
+                                                                                    .default_audio_synchronization,
+                                                                            kind =
+                                                                                MpvSynchronizationKind
+                                                                                    .AUDIO,
+                                                                            valueMs = 0,
+                                                                        ),
+                                                                        PreferenceMpvSynchronization(
+                                                                            nameStringResource =
+                                                                                R.string
+                                                                                    .default_subtitle_synchronization,
+                                                                            kind =
+                                                                                MpvSynchronizationKind
+                                                                                    .SUBTITLE,
+                                                                            valueMs = 0,
+                                                                        ),
+                                                                    )
+                                                            ),
+                                                            PreferenceGroup(
+                                                                nameStringResource =
+                                                                    R.string.advanced,
+                                                                preferences =
+                                                                    listOf(
+                                                                        PreferenceFileEdit(
+                                                                            nameStringResource =
+                                                                                R.string
+                                                                                    .edit_file_title,
+                                                                            filePath =
+                                                                                "mpv/mpv.conf",
+                                                                            onClick = {
+                                                                                viewModelScope
+                                                                                    .launch {
+                                                                                        eventsChannel
+                                                                                            .send(
+                                                                                                SettingsEvent
+                                                                                                    .NavigateToSettingsFileEdit(
+                                                                                                        it
+                                                                                                            .filePath
+                                                                                                    )
+                                                                                            )
+                                                                                    }
+                                                                            },
+                                                                        ),
+                                                                        PreferenceFileEdit(
+                                                                            nameStringResource =
+                                                                                R.string
+                                                                                    .edit_file_title,
+                                                                            filePath =
+                                                                                "mpv/input.conf",
+                                                                            onClick = {
+                                                                                viewModelScope
+                                                                                    .launch {
+                                                                                        eventsChannel
+                                                                                            .send(
+                                                                                                SettingsEvent
+                                                                                                    .NavigateToSettingsFileEdit(
+                                                                                                        it
+                                                                                                            .filePath
+                                                                                                    )
+                                                                                            )
+                                                                                    }
+                                                                            },
                                                                         ),
                                                                     ),
                                                             ),
-                                                            PreferenceGroup(
-                                                                preferences =
-                                                                    listOf(
-                                                                        PreferenceMpvSynchronization(
-                                                                            nameStringResource = R.string.default_audio_synchronization,
-                                                                            kind = MpvSynchronizationKind.AUDIO,
-                                                                            valueMs = 0,
-                                                                        ),
-                                                                        PreferenceMpvSynchronization(
-                                                                            nameStringResource = R.string.default_subtitle_synchronization,
-                                                                            kind = MpvSynchronizationKind.SUBTITLE,
-                                                                            valueMs = 0,
-                                                                        ),
-                                                                    )
-                                                            ),
-                                                            PreferenceGroup(
-                                                                nameStringResource = R.string.advanced,
-                                                                preferences =
-                                                                    listOf(
-                                                                        PreferenceFileEdit(
-                                                                            nameStringResource = R.string.edit_file_title,
-                                                                            filePath = "mpv/mpv.conf",
-                                                                            onClick = {
-                                                                                viewModelScope.launch {
-                                                                                    eventsChannel.send(
-                                                                                        SettingsEvent.NavigateToSettingsFileEdit(it.filePath)
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        ),
-                                                                        PreferenceFileEdit(
-                                                                            nameStringResource = R.string.edit_file_title,
-                                                                            filePath = "mpv/input.conf",
-                                                                            onClick = {
-                                                                                viewModelScope.launch {
-                                                                                    eventsChannel.send(
-                                                                                        SettingsEvent.NavigateToSettingsFileEdit(it.filePath)
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        )
-                                                                    )
-                                                            ),
-                                                        )
+                                                        ),
                                                 ),
                                             )
                                     ),
@@ -495,8 +555,7 @@ class SettingsViewModel @Inject constructor(
                                                     nameStringResource =
                                                         R.string
                                                             .pref_player_media_segments_skip_button_duration,
-                                                    supportedDeviceTypes =
-                                                        listOf(DeviceType.PHONE),
+                                                    supportedDeviceTypes = listOf(DeviceType.PHONE),
                                                     dependencies =
                                                         listOf(
                                                             appPreferences
@@ -967,7 +1026,10 @@ class SettingsViewModel @Inject constructor(
                                                 group.copy(
                                                     preferences =
                                                         group.preferences.map { preference ->
-                                                            if (preference is PreferenceMpvSynchronization) {
+                                                            if (
+                                                                preference
+                                                                    is PreferenceMpvSynchronization
+                                                            ) {
                                                                 preference.copy(
                                                                     valueMs =
                                                                         outcome.defaults.value(

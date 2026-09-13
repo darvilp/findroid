@@ -44,6 +44,8 @@ constructor(private val appPreferences: AppPreferences, private val database: Se
                     hasCurrentServer = checkHasCurrentServer(),
                     hasCurrentUser = checkHasCurrentUser(),
                     isOfflineMode = checkIsOfflineMode(),
+                    showUserPickerOnStartup =
+                        appPreferences.getValue(appPreferences.showUserPickerOnStartup),
                 )
             _state.emit(mainState)
         }
@@ -93,4 +95,5 @@ data class MainState(
     val hasCurrentServer: Boolean = false,
     val hasCurrentUser: Boolean = false,
     val isOfflineMode: Boolean = false,
+    val showUserPickerOnStartup: Boolean = false,
 )

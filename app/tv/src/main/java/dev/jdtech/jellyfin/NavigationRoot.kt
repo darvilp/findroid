@@ -74,7 +74,8 @@ data class LibraryRoute(
 
 @ConsistentCopyVisibility
 @Serializable
-data class PlayerRoute private constructor(
+data class PlayerRoute
+private constructor(
     val itemId: String,
     val itemKind: String,
     val startFromBeginning: Boolean = false,
@@ -83,14 +84,13 @@ data class PlayerRoute private constructor(
     private val initialSubtitleStreamIndex: Int? = null,
 ) {
     val initialTrackSelection: InitialTrackSelection?
-        get() =
-            initialMediaSourceId?.let { mediaSourceId ->
-                InitialTrackSelection(
-                    mediaSourceId = mediaSourceId,
-                    audioStreamIndex = initialAudioStreamIndex,
-                    subtitleStreamIndex = initialSubtitleStreamIndex,
-                )
-            }
+        get() = initialMediaSourceId?.let { mediaSourceId ->
+            InitialTrackSelection(
+                mediaSourceId = mediaSourceId,
+                audioStreamIndex = initialAudioStreamIndex,
+                subtitleStreamIndex = initialSubtitleStreamIndex,
+            )
+        }
 
     companion object {
         fun movie(
@@ -169,14 +169,10 @@ fun NavigationRoot(
     hasServers: Boolean,
     hasCurrentServer: Boolean,
     hasCurrentUser: Boolean,
+    showUserPickerOnStartup: Boolean,
 ) {
     val startDestination =
-        when {
-            hasServers && hasCurrentServer && hasCurrentUser -> MainRoute
-            hasServers && hasCurrentServer -> UsersRoute
-            hasServers -> ServersRoute
-            else -> WelcomeRoute
-        }
+        tvStartDestination(hasServers, hasCurrentServer, hasCurrentUser, showUserPickerOnStartup)
     NavHost(navController = navController, startDestination = startDestination) {
         composable<WelcomeRoute> {
             WelcomeScreen(onContinueClick = { navController.navigate(ServersRoute) })
