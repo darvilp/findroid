@@ -64,10 +64,7 @@ class SetupRepositoryImpl(
         val serverAddress = serverWithAddressAndUser.address ?: return
         val user = serverWithAddressAndUser.user
 
-        jellyfinApi.apply {
-            api.update(baseUrl = serverAddress.address, accessToken = user?.accessToken)
-            userId = user?.id
-        }
+        jellyfinApi.updateSession(serverAddress.address, user?.accessToken, user?.id)
     }
 
     override suspend fun addServer(address: String): Server {
@@ -114,7 +111,7 @@ class SetupRepositoryImpl(
         }
     }
 
-    private fun saveServerInDatabase(recommendedServerInfo: RecommendedServerInfo): Server {
+    private suspend fun saveServerInDatabase(recommendedServerInfo: RecommendedServerInfo): Server {
         val serverInfo =
             recommendedServerInfo.systemInfo.getOrNull()
                 ?: throw ExceptionUiText(
@@ -163,9 +160,11 @@ class SetupRepositoryImpl(
                 server
             }
 
-        jellyfinApi.apply {
-            api.update(baseUrl = recommendedServerInfo.address, accessToken = null)
-        }
+        jellyfinApi.updateSession(
+            baseUrl = recommendedServerInfo.address,
+            accessToken = null,
+            userId = null,
+        )
 
         return server
     }
@@ -228,7 +227,7 @@ class SetupRepositoryImpl(
         }
     }
 
-    private fun saveAuthenticationResult(authenticationResult: AuthenticationResult) {
+    private suspend fun saveAuthenticationResult(authenticationResult: AuthenticationResult) {
         val user =
             User(
                 id = authenticationResult.user!!.id,
@@ -240,10 +239,10 @@ class SetupRepositoryImpl(
         database.insertUser(user)
         database.updateServerCurrentUser(authenticationResult.serverId!!, user.id)
 
-        jellyfinApi.apply {
-            api.update(accessToken = authenticationResult.accessToken)
-            userId = authenticationResult.user?.id
-        }
+        jellyfinApi.updateSessionUser(
+            accessToken = authenticationResult.accessToken,
+            userId = authenticationResult.user?.id,
+        )
     }
 
     override suspend fun getUsers(serverId: String): List<User> {
@@ -278,10 +277,7 @@ class SetupRepositoryImpl(
         server.currentUserId = user.id
         database.update(server)
 
-        jellyfinApi.apply {
-            api.update(accessToken = user.accessToken)
-            this.userId = user.id
-        }
+        jellyfinApi.updateSessionUser(accessToken = user.accessToken, userId = user.id)
     }
 
     override suspend fun setCurrentAddress(addressId: UUID) {
@@ -292,6 +288,6 @@ class SetupRepositoryImpl(
         }
         server.currentServerAddressId = address.id
         database.update(server)
-        jellyfinApi.apply { api.update(baseUrl = address.address) }
+        jellyfinApi.updateSessionAddress(baseUrl = address.address)
     }
 }

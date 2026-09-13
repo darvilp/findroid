@@ -9,13 +9,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,28 +48,30 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) { viewModel.loadData() }
+    LaunchedEffect(state.sessionRevision) { viewModel.loadData() }
 
     LaunchedEffect(state.isLoading) { isLoading(state.isLoading) }
 
-    HomeScreenLayout(
-        state = state,
-        onAction = { action ->
-            when (action) {
-                is HomeAction.OnItemClick -> {
-                    when (action.item) {
-                        is FindroidMovie -> navigateToMovie(action.item.id)
-                        is FindroidShow -> navigateToShow(action.item.id)
-                        is FindroidEpisode -> {
-                            navigateToPlayer(action.item.id)
+    key(state.sessionRevision) {
+        HomeScreenLayout(
+            state = state,
+            onAction = { action ->
+                when (action) {
+                    is HomeAction.OnItemClick -> {
+                        when (action.item) {
+                            is FindroidMovie -> navigateToMovie(action.item.id)
+                            is FindroidShow -> navigateToShow(action.item.id)
+                            is FindroidEpisode -> {
+                                navigateToPlayer(action.item.id)
+                            }
                         }
                     }
+                    else -> Unit
                 }
-                else -> Unit
-            }
-            viewModel.onAction(action)
-        },
-    )
+                viewModel.onAction(action)
+            },
+        )
+    }
 }
 
 @Composable
@@ -130,9 +133,7 @@ private fun HomeScreenLayout(state: HomeState, onAction: (HomeAction) -> Unit) {
                     modifier = Modifier.animateItem(),
                     row = HomeRow.Resume,
                     fallbackFocusRequester =
-                        fallbackFocusRequester.takeIf {
-                            fallbackTarget?.row == HomeRow.Resume
-                        },
+                        fallbackFocusRequester.takeIf { fallbackTarget?.row == HomeRow.Resume },
                 )
             }
         }
@@ -145,9 +146,7 @@ private fun HomeScreenLayout(state: HomeState, onAction: (HomeAction) -> Unit) {
                     modifier = Modifier.animateItem(),
                     row = HomeRow.NextUp,
                     fallbackFocusRequester =
-                        fallbackFocusRequester.takeIf {
-                            fallbackTarget?.row == HomeRow.NextUp
-                        },
+                        fallbackFocusRequester.takeIf { fallbackTarget?.row == HomeRow.NextUp },
                 )
             }
         }
@@ -183,11 +182,10 @@ internal fun homeFallbackTarget(state: HomeState): HomeFallbackTarget? =
     }
 
 internal fun shouldRestoreHomeFocusAfterPlayedAction(itemId: UUID, state: HomeState): Boolean {
-    val playbackItemIds =
-        buildSet {
-            state.resumeSection?.homeSection?.items?.mapTo(this) { it.id }
-            state.nextUpSection?.homeSection?.items?.mapTo(this) { it.id }
-        }
+    val playbackItemIds = buildSet {
+        state.resumeSection?.homeSection?.items?.mapTo(this) { it.id }
+        state.nextUpSection?.homeSection?.items?.mapTo(this) { it.id }
+    }
     val hasFocusableContent =
         state.suggestionsSection?.items?.isNotEmpty() == true ||
             state.resumeSection?.homeSection?.items?.isNotEmpty() == true ||

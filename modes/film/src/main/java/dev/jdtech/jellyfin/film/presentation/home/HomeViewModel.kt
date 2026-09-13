@@ -3,6 +3,8 @@ package dev.jdtech.jellyfin.film.presentation.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.jdtech.jellyfin.api.ApiSession
+import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.film.R as FilmR
 import dev.jdtech.jellyfin.models.CollectionType
@@ -17,9 +19,13 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -35,13 +41,35 @@ internal constructor(
         repository: JellyfinRepository,
         appPreferences: AppPreferences,
         database: ServerDatabaseDao,
+        jellyfinApi: JellyfinApi,
     ) : this(
-        dataSource = RepositoryHomeDataSource(repository, appPreferences, database),
+        dataSource = RepositoryHomeDataSource(repository, appPreferences, database, jellyfinApi),
         homeScope = null,
     )
 
-    private val _state = MutableStateFlow(HomeState())
+    private val _state =
+        MutableStateFlow(HomeState(sessionRevision = dataSource.session.value.revision))
     val state = _state.asStateFlow()
+    private val scope = homeScope ?: viewModelScope
+    private var observedSession = dataSource.session.value
+    private var loadJob: Job? = null
+    private var generation = 0L
+
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            dataSource.session.collect { synchronizeSession() }
+        }
+    }
+
+    private fun synchronizeSession() {
+        val session = dataSource.session.value
+        if (session != observedSession) {
+            observedSession = session
+            generation++
+            loadJob?.cancel()
+            _state.value = HomeState(sessionRevision = session.revision)
+        }
+    }
 
     fun loadData() {
         refreshHomeAtomically()
@@ -60,9 +88,18 @@ internal constructor(
     }
 
     private fun refreshHomeAtomically(beforeLoad: (suspend () -> Unit)? = null) {
-        (homeScope ?: viewModelScope).launch {
+        synchronizeSession()
+        val session = observedSession
+        if (!session.authenticated) return
+        val requestGeneration = ++generation
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            fun isCurrent() =
+                isActive && requestGeneration == generation && session == dataSource.session.value
+
+            if (!isCurrent()) return@launch
             val retainedState = _state.value.copy(isLoading = false, error = null)
-            _state.emit(_state.value.copy(isLoading = true, error = null))
+            _state.value = _state.value.copy(isLoading = true, error = null)
             try {
                 beforeLoad?.invoke()
                 val refreshedState =
@@ -73,21 +110,26 @@ internal constructor(
                         nextUpSection = dataSource.loadNextUpItems(),
                         views = dataSource.loadViews(),
                         isLoading = true,
+                        sessionRevision = session.revision,
                     )
-                _state.emit(refreshedState)
+                if (isCurrent()) _state.value = refreshedState
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.e(e)
-                _state.emit(retainedState.copy(isLoading = true, error = e))
+                if (isCurrent()) {
+                    Timber.e(e)
+                    _state.value = retainedState.copy(isLoading = true, error = e)
+                }
             } finally {
-                _state.emit(_state.value.copy(isLoading = false))
+                if (isCurrent()) _state.value = _state.value.copy(isLoading = false)
             }
         }
     }
 }
 
 internal interface HomeDataSource {
+    val session: StateFlow<ApiSession>
+
     suspend fun loadServer(): Server?
 
     suspend fun loadSuggestions(): HomeItem.Suggestions?
@@ -105,7 +147,10 @@ internal class RepositoryHomeDataSource(
     private val repository: JellyfinRepository,
     private val appPreferences: AppPreferences,
     private val database: ServerDatabaseDao,
+    jellyfinApi: JellyfinApi,
 ) : HomeDataSource {
+    override val session = jellyfinApi.session
+
     private val uuidSuggestions = UUID.fromString("31e47044-9b79-4bb0-99d0-0e477ed65420")
     private val uuidContinueWatching =
         UUID(4937169328197226115, -4704919157662094443) // 44845958-8326-4e83-beb4-c4f42e9eeb95
@@ -142,9 +187,7 @@ internal class RepositoryHomeDataSource(
                 .getResumeItems()
                 .takeIf { it.isNotEmpty() }
                 ?.let {
-                    HomeItem.Section(
-                        HomeSection(uuidContinueWatching, uiTextContinueWatching, it)
-                    )
+                    HomeItem.Section(HomeSection(uuidContinueWatching, uiTextContinueWatching, it))
                 }
         }
 
