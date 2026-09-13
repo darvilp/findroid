@@ -4,8 +4,8 @@ import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSection
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSuggestions
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeView
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovie
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.film.presentation.home.HomeState
-import dev.jdtech.jellyfin.presentation.film.components.HomeRow
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,21 +38,15 @@ class HomeFocusRestorationTest {
                         dummyHomeView.copy(
                             view =
                                 dummyHomeView.view.copy(
-                                    id =
-                                        UUID.fromString(
-                                            "70d24415-87f8-46c0-87a2-b51b8921c1f5"
-                                        ),
+                                    id = UUID.fromString("70d24415-87f8-46c0-87a2-b51b8921c1f5"),
                                     items = emptyList(),
-                                ),
+                                )
                         ),
                         nonEmptyView,
                     ),
             )
 
-        assertEquals(
-            HomeFallbackTarget(HomeRow.Latest, nonEmptyView.id),
-            homeFallbackTarget(state),
-        )
+        assertEquals(HomeFallbackTarget(HomeRow.Latest, nonEmptyView.id), homeFallbackTarget(state))
     }
 
     @Test

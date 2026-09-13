@@ -35,6 +35,7 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovie
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidShow
@@ -68,7 +69,7 @@ fun HomeCarouselItem(
         )
 
     Surface(
-        onClick = { onAction(HomeAction.OnItemClick(item)) },
+        onClick = { onAction(HomeAction.OnItemClick(item, HomeRow.Suggestions)) },
         onLongClick = detailsTarget?.let { { actions.open() } },
         modifier = Modifier.focusRequester(focusRequester),
         shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.large),

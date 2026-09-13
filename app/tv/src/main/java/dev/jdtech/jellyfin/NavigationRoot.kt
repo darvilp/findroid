@@ -241,9 +241,7 @@ fun NavigationRoot(
                 navigateToSeason = { itemId ->
                     navController.navigate(SeasonRoute(itemId.toString()))
                 },
-                navigateToPlayer = { itemId ->
-                    navController.navigate(PlayerRoute.episode(itemId = itemId))
-                },
+                navigateToPlayer = { playerRoute -> navController.navigate(playerRoute) },
             )
         }
         composable<LibraryRoute> { backStackEntry ->

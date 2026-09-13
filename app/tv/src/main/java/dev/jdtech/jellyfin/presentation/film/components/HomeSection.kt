@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.HomeSection
 import dev.jdtech.jellyfin.presentation.theme.spacings
@@ -80,7 +81,7 @@ internal fun HomeSectionItem(
     ItemCard(
         item = item,
         direction = direction,
-        onClick = { onAction(HomeAction.OnItemClick(it)) },
+        onClick = { onAction(HomeAction.OnItemClick(it, row)) },
         onLongClick =
             if (playedAction != null || detailsTarget != null) {
                 { actions.open() }
@@ -112,17 +113,10 @@ internal fun HomeSectionItem(
     }
 }
 
-internal enum class HomeRow {
-    Suggestions,
-    Resume,
-    NextUp,
-    Latest;
-
-    fun playedActionFor(item: FindroidItem): HomeAction.MarkAsPlayed? =
-        when (this) {
-            Resume,
-            NextUp -> HomeAction.MarkAsPlayed(item.id)
-            Suggestions,
-            Latest -> null
-        }
-}
+internal fun HomeRow.playedActionFor(item: FindroidItem): HomeAction.MarkAsPlayed? =
+    when (this) {
+        HomeRow.Resume,
+        HomeRow.NextUp -> HomeAction.MarkAsPlayed(item.id)
+        HomeRow.Suggestions,
+        HomeRow.Latest -> null
+    }

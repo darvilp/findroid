@@ -21,21 +21,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
+import dev.jdtech.jellyfin.PlayerRoute
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSection
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSuggestions
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeView
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.film.presentation.home.HomeState
 import dev.jdtech.jellyfin.film.presentation.home.HomeViewModel
-import dev.jdtech.jellyfin.models.FindroidEpisode
-import dev.jdtech.jellyfin.models.FindroidMovie
-import dev.jdtech.jellyfin.models.FindroidShow
 import dev.jdtech.jellyfin.presentation.film.components.HomeCarousel
-import dev.jdtech.jellyfin.presentation.film.components.HomeDetailsTarget
-import dev.jdtech.jellyfin.presentation.film.components.HomeRow
 import dev.jdtech.jellyfin.presentation.film.components.HomeSection
 import dev.jdtech.jellyfin.presentation.film.components.HomeView
-import dev.jdtech.jellyfin.presentation.film.components.homeDetailsTarget
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
 import java.util.UUID
@@ -45,7 +41,7 @@ fun HomeScreen(
     navigateToMovie: (itemId: UUID) -> Unit,
     navigateToShow: (itemId: UUID) -> Unit,
     navigateToSeason: (itemId: UUID) -> Unit,
-    navigateToPlayer: (itemId: UUID) -> Unit,
+    navigateToPlayer: (route: PlayerRoute) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
     isLoading: (Boolean) -> Unit,
 ) {
@@ -59,26 +55,13 @@ fun HomeScreen(
         HomeScreenLayout(
             state = state,
             onAction = { action ->
-                when (action) {
-                    is HomeAction.OnViewDetails -> {
-                        when (val target = homeDetailsTarget(action.item)) {
-                            is HomeDetailsTarget.Movie -> navigateToMovie(target.itemId)
-                            is HomeDetailsTarget.Show -> navigateToShow(target.itemId)
-                            is HomeDetailsTarget.Season -> navigateToSeason(target.itemId)
-                            null -> Unit
-                        }
-                    }
-                    is HomeAction.OnItemClick -> {
-                        when (action.item) {
-                            is FindroidMovie -> navigateToMovie(action.item.id)
-                            is FindroidShow -> navigateToShow(action.item.id)
-                            is FindroidEpisode -> {
-                                navigateToPlayer(action.item.id)
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
+                dispatchHomeNavigation(
+                    action,
+                    navigateToMovie,
+                    navigateToShow,
+                    navigateToSeason,
+                    navigateToPlayer,
+                )
                 viewModel.onAction(action)
             },
         )

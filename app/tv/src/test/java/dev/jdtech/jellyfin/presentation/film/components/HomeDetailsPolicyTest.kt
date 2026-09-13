@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.presentation.film.components
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyEpisode
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovie
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyShow
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.models.FindroidItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
