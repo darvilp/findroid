@@ -4,8 +4,8 @@ import java.util.UUID
 
 internal data class PlaybackStopReport(
     val itemId: UUID,
-    val positionTicks: Long,
-    val playedPercentage: Int,
+    val positionTicks: Long?,
+    val playedPercentage: Int?,
 )
 
 internal data class TerminalPlaybackCompletion(val stopReport: PlaybackStopReport?)
@@ -30,20 +30,19 @@ internal class PlaybackCompletionCoordinator {
         if (terminalCompletionClaimed) return null
 
         terminalCompletionClaimed = true
-        terminalStopReport =
-            itemId?.let {
-                val completedPositionMs =
-                    when {
-                        durationMs > 0L -> durationMs
-                        positionMs >= 0L -> positionMs
-                        else -> return@let null
-                    }
-                PlaybackStopReport(
-                    itemId = it,
-                    positionTicks = completedPositionMs * TICKS_PER_MILLISECOND,
-                    playedPercentage = 100,
-                )
-            }
+        terminalStopReport = itemId?.let {
+            val completedPositionMs =
+                when {
+                    durationMs > 0L -> durationMs
+                    positionMs >= 0L -> positionMs
+                    else -> null
+                }
+            PlaybackStopReport(
+                itemId = it,
+                positionTicks = completedPositionMs?.times(TICKS_PER_MILLISECOND),
+                playedPercentage = completedPositionMs?.let { 100 },
+            )
+        }
 
         return TerminalPlaybackCompletion(stopReport = terminalStopReport)
     }
@@ -52,21 +51,23 @@ internal class PlaybackCompletionCoordinator {
         if (report == terminalStopReport) terminalStopReported = true
     }
 
-    fun releaseStopReport(
-        itemId: UUID?,
-        positionMs: Long,
-        durationMs: Long,
-    ): PlaybackStopReport? {
-        terminalStopReport?.let { return it.takeUnless { terminalStopReported } }
-        if (terminalCompletionClaimed || itemId == null || positionMs < 0L || durationMs <= 0L) {
+    fun releaseStopReport(itemId: UUID?, positionMs: Long, durationMs: Long): PlaybackStopReport? {
+        terminalStopReport?.let {
+            return it.takeUnless { terminalStopReported }
+        }
+        if (terminalCompletionClaimed || itemId == null) {
             return null
         }
 
         return PlaybackStopReport(
             itemId = itemId,
-            positionTicks = positionMs * TICKS_PER_MILLISECOND,
+            positionTicks = positionMs.takeIf { it >= 0 }?.times(TICKS_PER_MILLISECOND),
             playedPercentage =
-                ((positionMs * 100L) / durationMs).coerceIn(MIN_PERCENTAGE, MAX_PERCENTAGE).toInt(),
+                if (positionMs >= 0 && durationMs > 0) {
+                    ((positionMs * 100L) / durationMs)
+                        .coerceIn(MIN_PERCENTAGE, MAX_PERCENTAGE)
+                        .toInt()
+                } else null,
         )
     }
 

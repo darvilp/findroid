@@ -34,6 +34,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.extensions.playStateApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceOptionsDto
@@ -430,17 +431,24 @@ class JellyfinRepositoryImpl(
         }
     }
 
-    override suspend fun postPlaybackStart(itemId: UUID, trackReport: PlaybackTrackReport?) {
+    override fun capturePlaybackReportingContext() = jellyfinApi.capturePlaybackReportingContext()
+
+    override suspend fun postPlaybackStart(
+        context: PlaybackReportingContext,
+        itemId: UUID,
+        isPaused: Boolean,
+        trackReport: PlaybackTrackReport?,
+    ) {
         Timber.d("Sending start $itemId")
         withContext(Dispatchers.IO) {
-            jellyfinApi.playStateApi.reportPlaybackStart(
+            context.api.playStateApi.reportPlaybackStart(
                 PlaybackStartInfo(
                     itemId = itemId,
                     mediaSourceId = trackReport?.mediaSourceId,
                     audioStreamIndex = trackReport?.audioStreamIndex,
                     subtitleStreamIndex = trackReport?.subtitleStreamIndex,
                     canSeek = true,
-                    isPaused = false,
+                    isPaused = isPaused,
                     isMuted = false,
                     playMethod = PlayMethod.DIRECT_PLAY,
                     repeatMode = RepeatMode.REPEAT_NONE,
@@ -451,29 +459,17 @@ class JellyfinRepositoryImpl(
     }
 
     override suspend fun postPlaybackStop(
+        context: PlaybackReportingContext,
         itemId: UUID,
-        positionTicks: Long,
-        playedPercentage: Int,
+        positionTicks: Long?,
+        playedPercentage: Int?,
         trackReport: PlaybackTrackReport?,
     ) {
         Timber.d("Sending stop $itemId")
         withContext(Dispatchers.IO) {
-            when {
-                playedPercentage < 10 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
-                }
-                playedPercentage > 90 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, true)
-                }
-                else -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
-                }
-            }
+            database.persistPlaybackStop(context.userId, itemId, positionTicks, playedPercentage)
             try {
-                jellyfinApi.playStateApi.reportPlaybackStopped(
+                context.api.playStateApi.reportPlaybackStopped(
                     PlaybackStopInfo(
                         itemId = itemId,
                         mediaSourceId = trackReport?.mediaSourceId,
@@ -482,12 +478,13 @@ class JellyfinRepositoryImpl(
                     )
                 )
             } catch (_: Exception) {
-                database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+                database.setUserDataToBeSynced(context.userId, itemId, true)
             }
         }
     }
 
     override suspend fun postPlaybackProgress(
+        context: PlaybackReportingContext,
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
@@ -495,9 +492,9 @@ class JellyfinRepositoryImpl(
     ) {
         Timber.d("Posting progress of $itemId, position: $positionTicks")
         withContext(Dispatchers.IO) {
-            database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
+            database.setPlaybackPositionTicks(itemId, context.userId, positionTicks)
             try {
-                jellyfinApi.playStateApi.reportPlaybackProgress(
+                context.api.playStateApi.reportPlaybackProgress(
                     PlaybackProgressInfo(
                         itemId = itemId,
                         mediaSourceId = trackReport?.mediaSourceId,
@@ -513,7 +510,7 @@ class JellyfinRepositoryImpl(
                     )
                 )
             } catch (_: Exception) {
-                database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+                database.setUserDataToBeSynced(context.userId, itemId, true)
             }
         }
     }

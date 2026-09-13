@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.api
 
 import android.content.Context
 import dev.jdtech.jellyfin.data.BuildConfig
+import dev.jdtech.jellyfin.repository.PlaybackReportingContext
 import dev.jdtech.jellyfin.settings.domain.Constants
 import java.util.UUID
 import kotlin.time.DurationUnit
@@ -66,6 +67,15 @@ class JellyfinApi(
         this.userId = userId
     }
     val session = sessionController.session
+
+    /** Capture on Main, the same thread that owns session mutation and player admission. */
+    fun capturePlaybackReportingContext() =
+        PlaybackReportingContext(
+            userId = requireNotNull(userId),
+            source = api,
+            factory = jellyfin.options.apiClientFactory,
+            socketFactory = jellyfin.options.socketConnectionFactory,
+        )
 
     /** Used only by the provider before exposing the singleton to consumers. */
     fun initializeSession(baseUrl: String, accessToken: String?, userId: UUID?) {

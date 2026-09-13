@@ -102,16 +102,25 @@ interface JellyfinRepository {
 
     suspend fun postCapabilities()
 
-    suspend fun postPlaybackStart(itemId: UUID, trackReport: PlaybackTrackReport? = null)
+    fun capturePlaybackReportingContext(): PlaybackReportingContext
+
+    suspend fun postPlaybackStart(
+        context: PlaybackReportingContext,
+        itemId: UUID,
+        isPaused: Boolean,
+        trackReport: PlaybackTrackReport? = null,
+    )
 
     suspend fun postPlaybackStop(
+        context: PlaybackReportingContext,
         itemId: UUID,
-        positionTicks: Long,
-        playedPercentage: Int,
+        positionTicks: Long?,
+        playedPercentage: Int?,
         trackReport: PlaybackTrackReport? = null,
     )
 
     suspend fun postPlaybackProgress(
+        context: PlaybackReportingContext,
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,

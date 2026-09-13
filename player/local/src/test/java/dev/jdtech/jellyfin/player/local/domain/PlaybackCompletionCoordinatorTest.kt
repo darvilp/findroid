@@ -2,10 +2,38 @@ package dev.jdtech.jellyfin.player.local.domain
 
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaybackCompletionCoordinatorTest {
+    @Test
+    fun `natural completion with unavailable timing still closes the admitted item`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.claimTerminalCompletion(UUID(0, 1), -1, -1)?.stopReport
+        assertNotNull(report)
+        assertNull(report?.positionTicks)
+        assertNull(report?.playedPercentage)
+    }
+
+    @Test
+    fun `release closes an admitted item with unknown duration without inventing completion`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.releaseStopReport(UUID(0, 1), 500L, -1L)
+        assertNotNull(report)
+        assertEquals(5_000_000L, report?.positionTicks)
+        assertNull(report?.playedPercentage)
+    }
+
+    @Test
+    fun `release with unavailable position omits progress and completion`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.releaseStopReport(UUID(0, 1), -1L, -1L)
+        assertNotNull(report)
+        assertNull(report?.positionTicks)
+        assertNull(report?.playedPercentage)
+    }
+
     @Test
     fun `natural completion reports the full duration exactly once`() {
         val itemId = UUID.fromString("9094ff80-cd70-475a-94f8-4528e53114a1")
@@ -41,18 +69,10 @@ class PlaybackCompletionCoordinatorTest {
 
         assertEquals(
             TerminalPlaybackCompletion(stopReport = null),
-            coordinator.claimTerminalCompletion(
-                itemId = null,
-                positionMs = -1L,
-                durationMs = -1L,
-            ),
+            coordinator.claimTerminalCompletion(itemId = null, positionMs = -1L, durationMs = -1L),
         )
         assertNull(
-            coordinator.claimTerminalCompletion(
-                itemId = null,
-                positionMs = -1L,
-                durationMs = -1L,
-            )
+            coordinator.claimTerminalCompletion(itemId = null, positionMs = -1L, durationMs = -1L)
         )
     }
 
@@ -67,10 +87,7 @@ class PlaybackCompletionCoordinatorTest {
 
         assertEquals(
             secondItemId,
-            coordinator
-                .claimTerminalCompletion(secondItemId, 1_900L, 2_000L)
-                ?.stopReport
-                ?.itemId,
+            coordinator.claimTerminalCompletion(secondItemId, 1_900L, 2_000L)?.stopReport?.itemId,
         )
     }
 

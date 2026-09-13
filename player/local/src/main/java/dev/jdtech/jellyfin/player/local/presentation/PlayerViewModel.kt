@@ -12,9 +12,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -33,26 +33,28 @@ import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationController
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationState
 import dev.jdtech.jellyfin.player.local.domain.ChapterSeekTarget
+import dev.jdtech.jellyfin.player.local.domain.InitialTrackApplicationState
 import dev.jdtech.jellyfin.player.local.domain.InitialTrackOverride
 import dev.jdtech.jellyfin.player.local.domain.InitialTrackOverrideResolver
-import dev.jdtech.jellyfin.player.local.domain.InitialTrackApplicationState
 import dev.jdtech.jellyfin.player.local.domain.MediaSegmentAutoSkipMode
 import dev.jdtech.jellyfin.player.local.domain.MediaSegmentPlayback
 import dev.jdtech.jellyfin.player.local.domain.MediaSegmentPlaybackDecision
 import dev.jdtech.jellyfin.player.local.domain.MediaSegmentPlaybackPreferences
-import dev.jdtech.jellyfin.player.local.domain.PlaylistManager
-import dev.jdtech.jellyfin.player.local.domain.PlaybackCompletionCoordinator
 import dev.jdtech.jellyfin.player.local.domain.PlaybackDetailsTarget
+import dev.jdtech.jellyfin.player.local.domain.PlaybackReport
+import dev.jdtech.jellyfin.player.local.domain.PlaybackReportOwner
 import dev.jdtech.jellyfin.player.local.domain.PlaybackRestartController
 import dev.jdtech.jellyfin.player.local.domain.PlaybackRestartTarget
-import dev.jdtech.jellyfin.player.local.domain.PlaybackStopReport
+import dev.jdtech.jellyfin.player.local.domain.PlaybackSnapshot
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationController
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationSaveCoordinator
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationSaveOutcome
+import dev.jdtech.jellyfin.player.local.domain.PlaylistManager
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationController
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationState
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationTarget
+import dev.jdtech.jellyfin.player.local.domain.preparePlayback
 import dev.jdtech.jellyfin.player.local.domain.toTrackOptions
 import dev.jdtech.jellyfin.player.local.mpv.MPVPlayer
 import dev.jdtech.jellyfin.player.local.mpv.MpvSynchronization
@@ -65,12 +67,9 @@ import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationKind
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
-import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -143,7 +142,41 @@ constructor(
     private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
     private val mediaSegmentPlayback = MediaSegmentPlayback()
-    private val playbackCompletionCoordinator = PlaybackCompletionCoordinator()
+    private val reportingContext = repository.capturePlaybackReportingContext()
+    private val reportOwner =
+        PlaybackReportOwner(
+            dispatcher = Dispatchers.IO,
+            send = { report ->
+                when (report) {
+                    is PlaybackReport.Start ->
+                        repository.postPlaybackStart(
+                            reportingContext,
+                            report.snapshot.itemId,
+                            report.snapshot.isPaused,
+                            report.snapshot.trackReport,
+                        )
+                    is PlaybackReport.Progress ->
+                        repository.postPlaybackProgress(
+                            reportingContext,
+                            report.snapshot.itemId,
+                            report.snapshot.positionMs * 10_000,
+                            report.snapshot.isPaused,
+                            report.snapshot.trackReport,
+                        )
+                    is PlaybackReport.Stop ->
+                        repository.postPlaybackStop(
+                            reportingContext,
+                            report.report.itemId,
+                            report.report.positionTicks,
+                            report.report.playedPercentage,
+                            report.trackReport,
+                        )
+                }
+            },
+            onFailure = { Timber.e(it) },
+        )
+    private var initializationStarted = false
+    private var tvBackgrounded = false
     private val playbackRestartController = PlaybackRestartController()
     private val chapterNavigationController = ChapterNavigationController()
     private val playlistNavigationController = PlaylistNavigationController()
@@ -216,44 +249,46 @@ constructor(
                 )
         )
 
-
         val playerBackend = appPreferences.getValue(appPreferences.playerBackend)
-        player = when (playerBackend) {
-            "exoplayer" -> {
-                val renderersFactory =
-                    DefaultRenderersFactory(application)
-                        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                ExoPlayer.Builder(application, renderersFactory)
-                    .setAudioAttributes(audioAttributes, true)
-                    .setTrackSelector(trackSelector)
-                    .setSeekBackIncrementMs(
-                        appPreferences.getValue(appPreferences.playerSeekBackInc)
-                    )
-                    .setSeekForwardIncrementMs(
-                        appPreferences.getValue(appPreferences.playerSeekForwardInc)
-                    )
-                    .setPauseAtEndOfMediaItems(true)
-                    .build()
-            }
-            "mpv" -> {
-                MPVPlayer.Builder(application)
-                    .setAudioAttributes(audioAttributes, true)
-                    .setTrackSelectionParameters(trackSelector.parameters)
-                    .setSeekBackIncrementMs(
-                        appPreferences.getValue(appPreferences.playerSeekBackInc)
-                    )
-                    .setSeekForwardIncrementMs(
-                        appPreferences.getValue(appPreferences.playerSeekForwardInc)
-                    )
-                    .setPauseAtEndOfMediaItems(true)
-                    .setVideoOutput(appPreferences.getValue(appPreferences.playerMpvVo))
-                    .setAudioOutput(appPreferences.getValue(appPreferences.playerMpvAo))
-                    .setHwDec(appPreferences.getValue(appPreferences.playerMpvHwdec))
-                    .build()
-            }
+        player =
+            when (playerBackend) {
+                "exoplayer" -> {
+                    val renderersFactory =
+                        DefaultRenderersFactory(application)
+                            .setExtensionRendererMode(
+                                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                            )
+                    ExoPlayer.Builder(application, renderersFactory)
+                        .setAudioAttributes(audioAttributes, true)
+                        .setTrackSelector(trackSelector)
+                        .setSeekBackIncrementMs(
+                            appPreferences.getValue(appPreferences.playerSeekBackInc)
+                        )
+                        .setSeekForwardIncrementMs(
+                            appPreferences.getValue(appPreferences.playerSeekForwardInc)
+                        )
+                        .setPauseAtEndOfMediaItems(true)
+                        .build()
+                }
+                "mpv" -> {
+                    MPVPlayer.Builder(application)
+                        .setAudioAttributes(audioAttributes, true)
+                        .setTrackSelectionParameters(trackSelector.parameters)
+                        .setSeekBackIncrementMs(
+                            appPreferences.getValue(appPreferences.playerSeekBackInc)
+                        )
+                        .setSeekForwardIncrementMs(
+                            appPreferences.getValue(appPreferences.playerSeekForwardInc)
+                        )
+                        .setPauseAtEndOfMediaItems(true)
+                        .setVideoOutput(appPreferences.getValue(appPreferences.playerMpvVo))
+                        .setAudioOutput(appPreferences.getValue(appPreferences.playerMpvAo))
+                        .setHwDec(appPreferences.getValue(appPreferences.playerMpvHwdec))
+                        .build()
+                }
 
-            else -> throw RuntimeException("$playerBackend is not a valid player backend")
-        }
+                else -> throw RuntimeException("$playerBackend is not a valid player backend")
+            }
         (player as? MpvSynchronization)?.let {
             mpvSynchronization = it
             it.addFileLoadedListener(onMpvFileLoaded)
@@ -272,9 +307,15 @@ constructor(
             override fun isNextMediaItemCommandAvailable(): Boolean =
                 player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
 
-            override fun seekToPreviousMediaItem() = player.seekToPreviousMediaItem()
+            override fun seekToPreviousMediaItem() {
+                reportOwner.finish(playbackSnapshot())
+                player.seekToPreviousMediaItem()
+            }
 
-            override fun seekToNextMediaItem() = player.seekToNextMediaItem()
+            override fun seekToNextMediaItem() {
+                reportOwner.finish(playbackSnapshot())
+                player.seekToNextMediaItem()
+            }
 
             override fun playWhenReady(): Boolean = player.playWhenReady
 
@@ -289,69 +330,77 @@ constructor(
         startFromBeginning: Boolean,
         initialTrackSelection: InitialTrackSelection? = null,
     ) {
+        if (initializationStarted) return
+        initializationStarted = true
         player.addListener(this)
         updateTrackOptions(player.currentTracks)
 
         viewModelScope.launch {
-            val startItem =
-                try {
-                    playlistManager.getInitialItem(
-                        itemId = itemId,
-                        itemKind = BaseItemKind.fromName(itemKind),
-                        mediaSourceIndex = null,
-                        startFromBeginning = startFromBeginning,
-                        initialTrackSelection = initialTrackSelection,
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                    Toast.makeText(application, e.localizedMessage, Toast.LENGTH_LONG).show()
-                    null
-                }
+            preparePlayback(
+                player,
+                load = load@{
+                        val startItem =
+                            try {
+                                playlistManager.getInitialItem(
+                                    itemId = itemId,
+                                    itemKind = BaseItemKind.fromName(itemKind),
+                                    mediaSourceIndex = null,
+                                    startFromBeginning = startFromBeginning,
+                                    initialTrackSelection = initialTrackSelection,
+                                )
+                            } catch (e: Exception) {
+                                Timber.e(e)
+                                Toast.makeText(application, e.localizedMessage, Toast.LENGTH_LONG)
+                                    .show()
+                                null
+                            }
 
-            if (startItem == null) {
-                Timber.e("No start item, stopping player initialization")
-                return@launch
-            }
+                        if (startItem == null) {
+                            Timber.e("No start item, stopping player initialization")
+                            return@load false
+                        }
 
-            items = listOfNotNull(startItem).toMutableList()
-            currentMediaItemIndex = items.indexOf(startItem)
+                        items = listOfNotNull(startItem).toMutableList()
+                        currentMediaItemIndex = items.indexOf(startItem)
 
-            val mediaItems = mutableListOf<MediaItem>()
-            try {
-                for (item in items) {
-                    mediaItems.add(item.toMediaItem())
-                }
-            } catch (e: Exception) {
-                Timber.e(e)
-            }
+                        val mediaItems = mutableListOf<MediaItem>()
+                        try {
+                            for (item in items) {
+                                mediaItems.add(item.toMediaItem())
+                            }
+                        } catch (e: Exception) {
+                            Timber.e(e)
+                        }
 
-            val startPosition =
-                if (playbackPosition == 0L) {
-                    items.getOrNull(currentMediaItemIndex)?.playbackPosition ?: C.TIME_UNSET
-                } else {
-                    playbackPosition
-                }
+                        val startPosition =
+                            if (playbackPosition == 0L) {
+                                items.getOrNull(currentMediaItemIndex)?.playbackPosition
+                                    ?: C.TIME_UNSET
+                            } else {
+                                playbackPosition
+                            }
 
-            beginPlaybackPass(itemId = startItem.itemId)
-            player.setMediaItems(mediaItems, 0, startPosition)
-            player.prepare()
-            player.play()
+                        player.setMediaItems(mediaItems, 0, startPosition)
+                        true
+                    },
+                shouldPlay = { playWhenReady },
+            )
+            if (!playWhenReady) updatePlaybackProgress()
         }
     }
 
     private fun PlayerItem.toMediaItem(): MediaItem {
         val streamUrl = mediaSourceUri
-        val mediaSubtitles =
-            externalSubtitles.map { externalSubtitle ->
-                MediaItem.SubtitleConfiguration.Builder(externalSubtitle.uri)
-                    .setId(externalSubtitle.streamIndex?.toString())
-                    .setLabel(
-                        externalSubtitle.title.ifBlank { application.getString(R.string.external) }
-                    )
-                    .setMimeType(externalSubtitle.mimeType)
-                    .setLanguage(externalSubtitle.language)
-                    .build()
-            }
+        val mediaSubtitles = externalSubtitles.map { externalSubtitle ->
+            MediaItem.SubtitleConfiguration.Builder(externalSubtitle.uri)
+                .setId(externalSubtitle.streamIndex?.toString())
+                .setLabel(
+                    externalSubtitle.title.ifBlank { application.getString(R.string.external) }
+                )
+                .setMimeType(externalSubtitle.mimeType)
+                .setLanguage(externalSubtitle.language)
+                .build()
+        }
 
         Timber.d("Stream url: $streamUrl")
         val mediaItem =
@@ -365,25 +414,9 @@ constructor(
         return mediaItem
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
     private fun releasePlayer() {
-        val stopReport =
-            playbackCompletionCoordinator.releaseStopReport(
-                itemId = player.currentMediaItem?.mediaId?.toUuidOrNull(),
-                positionMs = player.currentPosition,
-                durationMs = player.duration,
-            )
-        GlobalScope.launch {
-            delay(200L)
-            try {
-                if (stopReport != null) {
-                    Timber.d("Sending playback stop")
-                    postPlaybackStop(stopReport)
-                }
-            } catch (e: Exception) {
-                Timber.e(e)
-            }
-        }
+        reportOwner.finish(playbackSnapshot())
+        reportOwner.close()
 
         _uiState.update { it.copy(currentTrickplay = null) }
         playWhenReady = false
@@ -397,23 +430,31 @@ constructor(
     }
 
     fun updatePlaybackProgress() {
-        Timber.d("Updating playback progress")
-        viewModelScope.launch(Dispatchers.Main) {
-            savedStateHandle["position"] = player.currentPosition
-            if (player.currentMediaItem != null && player.currentMediaItem!!.mediaId.isNotEmpty()) {
-                val itemId = UUID.fromString(player.currentMediaItem!!.mediaId)
-                try {
-                    repository.postPlaybackProgress(
-                        itemId,
-                        player.currentPosition.times(10000),
-                        !player.isPlaying,
-                        currentPlaybackTrackReport(itemId),
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                }
-            }
-        }
+        val snapshot = playbackSnapshot() ?: return
+        savedStateHandle["position"] = snapshot.positionMs
+        reportOwner.progress(snapshot)
+    }
+
+    fun onTvPlayerStarted() {
+        tvBackgrounded = false
+    }
+
+    fun pauseTvPlayerForBackground() {
+        tvBackgrounded = true
+        playWhenReady = false
+        player.pause()
+        updatePlaybackProgress()
+    }
+
+    private fun playbackSnapshot(): PlaybackSnapshot? {
+        val itemId = player.currentMediaItem?.mediaId?.toUuidOrNull() ?: return null
+        return PlaybackSnapshot(
+            itemId,
+            player.currentPosition,
+            player.duration,
+            !player.isPlaying,
+            currentPlaybackTrackReport(itemId),
+        )
     }
 
     fun updateCurrentSegment() {
@@ -436,8 +477,7 @@ constructor(
                     _uiState.update {
                         it.copy(
                             currentSegment = decision.segment,
-                            currentSkipButtonStringRes =
-                                getSkipButtonTextStringId(decision.segment),
+                            currentSkipButtonStringRes = getSkipButtonTextStringId(decision.segment),
                         )
                     }
                 }
@@ -459,8 +499,7 @@ constructor(
             it.copy(
                 currentSegment = null,
                 currentChapters = emptyList(),
-                currentDetailsTarget =
-                    transitionedItemId?.let(playlistManager::getDetailsTarget),
+                currentDetailsTarget = transitionedItemId?.let(playlistManager::getDetailsTarget),
                 playlistNavigation = playlistNavigationController.state(playlistNavigationTarget),
             )
         }
@@ -496,11 +535,6 @@ constructor(
                                 fileLoaded = false,
                             )
                         }
-
-                        repository.postPlaybackStart(
-                            item.itemId,
-                            playlistManager.getPlaybackTrackReport(item.itemId),
-                        )
 
                         if (segmentsSkipButton || segmentsAutoSkip) {
                             getSegments(item.itemId)
@@ -556,34 +590,28 @@ constructor(
     private fun navigatePlaylist(direction: PlaylistNavigationDirection): Boolean =
         playlistNavigationController.navigate(direction, playlistNavigationTarget)
 
-    fun goToPreviousEpisode(): Boolean =
-        navigatePlaylist(PlaylistNavigationDirection.Previous)
+    fun goToPreviousEpisode(): Boolean = navigatePlaylist(PlaylistNavigationDirection.Previous)
 
     fun goToNextEpisode(): Boolean = navigatePlaylist(PlaylistNavigationDirection.Next)
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady) {
+            if (tvBackgrounded) {
+                player.pause()
+                return
+            }
+            this.playWhenReady = true
+        }
         // Report playback stopped for current item and transition to the next one
         if (
             !playWhenReady &&
+                !player.playWhenReady &&
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
                 player.playbackState == ExoPlayer.STATE_READY
         ) {
-            viewModelScope.launch {
-                val mediaId = player.currentMediaItem?.mediaId
-                val position = player.currentPosition
-                val duration = player.duration
-                try {
-                    repository.postPlaybackStop(
-                        UUID.fromString(mediaId),
-                        position.times(10000),
-                        position.div(duration.toFloat()).times(100).toInt(),
-                        currentPlaybackTrackReport(UUID.fromString(mediaId)),
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                }
+            if (player.hasNextMediaItem() && reportOwner.complete(playbackSnapshot())) {
                 player.seekToNextMediaItem()
-                player.play()
+                if (!tvBackgrounded) player.play()
             }
         }
     }
@@ -595,7 +623,12 @@ constructor(
         )
     }
 
+    override fun onEvents(player: Player, events: Player.Events) {
+        playbackSnapshot()?.let(reportOwner::snapshot)
+    }
+
     override fun onPlaybackStateChanged(state: Int) {
+        if (state == Player.STATE_ENDED && player.playbackState != state) return
         var stateString = "UNKNOWN_STATE             -"
         when (state) {
             ExoPlayer.STATE_IDLE -> {
@@ -610,24 +643,8 @@ constructor(
             }
             ExoPlayer.STATE_ENDED -> {
                 stateString = "ExoPlayer.STATE_ENDED     -"
-                val completion =
-                    playbackCompletionCoordinator.claimTerminalCompletion(
-                        itemId = player.currentMediaItem?.mediaId?.toUuidOrNull(),
-                        positionMs = player.currentPosition,
-                        durationMs = player.duration,
-                    )
-                if (completion != null) {
-                    viewModelScope.launch {
-                        completion.stopReport?.let { stopReport ->
-                            try {
-                                postPlaybackStop(stopReport)
-                                playbackCompletionCoordinator.confirmReported(stopReport)
-                            } catch (e: Exception) {
-                                Timber.e(e)
-                            }
-                        }
-                        eventsChannel.send(PlayerEvents.NavigateBack)
-                    }
+                if (reportOwner.complete(playbackSnapshot())) {
+                    viewModelScope.launch { eventsChannel.send(PlayerEvents.NavigateBack) }
                 }
             }
         }
@@ -647,11 +664,7 @@ constructor(
      * Select an exact Media3 group/format pair. Passing two null indices disables the type.
      * Mismatched, unsupported, or stale identities are rejected without changing the player.
      */
-    fun switchToTrack(
-        trackType: @C.TrackType Int,
-        groupIndex: Int?,
-        trackIndex: Int?,
-    ): Boolean {
+    fun switchToTrack(trackType: @C.TrackType Int, groupIndex: Int?, trackIndex: Int?): Boolean {
         if (groupIndex == null && trackIndex == null) {
             player.trackSelectionParameters =
                 player.trackSelectionParameters
@@ -682,9 +695,7 @@ constructor(
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
-                .setOverrideForType(
-                    TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
-                )
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
                 .setTrackTypeDisabled(trackType, false)
                 .build()
         updateSelectedTrack(trackType, groupIndex, trackIndex)
@@ -711,13 +722,12 @@ constructor(
                 runtimeTracks = runtimeTracks,
             )
         val resolvedTypes = overrides.mapTo(mutableSetOf()) { it.trackType }
-        val unresolved =
-            buildMap {
-                item.initialAudioStreamIndex?.let { put(C.TRACK_TYPE_AUDIO, it) }
-                item.initialSubtitleStreamIndex
-                    ?.takeUnless { it == InitialTrackSelection.SUBTITLE_OFF }
-                    ?.let { put(C.TRACK_TYPE_TEXT, it) }
-            }
+        val unresolved = buildMap {
+            item.initialAudioStreamIndex?.let { put(C.TRACK_TYPE_AUDIO, it) }
+            item.initialSubtitleStreamIndex
+                ?.takeUnless { it == InitialTrackSelection.SUBTITLE_OFF }
+                ?.let { put(C.TRACK_TYPE_TEXT, it) }
+        }
         unresolved
             .filterKeys {
                 it !in resolvedTypes &&
@@ -736,28 +746,31 @@ constructor(
         overrides
             .filter { !initialTrackApplicationState.isApplied(itemId, it.trackType) }
             .forEach { override ->
-            when (override) {
-                is InitialTrackOverride.Select -> {
-                    if (canApplyExactTrackOverride(override.track)) {
+                when (override) {
+                    is InitialTrackOverride.Select -> {
+                        if (canApplyExactTrackOverride(override.track)) {
+                            // Track parameter updates may synchronously emit another callback.
+                            initialTrackApplicationState.markApplied(itemId, override.trackType)
+                            applyExactTrackOverride(override.track)
+                            rememberRuntimeTrackSelection(
+                                trackType = override.track.type,
+                                selectedTrack = override.track,
+                            )
+                            refreshAdjacentTrackSelections()
+                        }
+                    }
+                    is InitialTrackOverride.Disable -> {
                         // Track parameter updates may synchronously emit another callback.
                         initialTrackApplicationState.markApplied(itemId, override.trackType)
-                        applyExactTrackOverride(override.track)
+                        disableTrackType(override.trackType)
                         rememberRuntimeTrackSelection(
-                            trackType = override.track.type,
-                            selectedTrack = override.track,
+                            trackType = override.trackType,
+                            selectedTrack = null,
                         )
                         refreshAdjacentTrackSelections()
                     }
                 }
-                is InitialTrackOverride.Disable -> {
-                    // Track parameter updates may synchronously emit another callback.
-                    initialTrackApplicationState.markApplied(itemId, override.trackType)
-                    disableTrackType(override.trackType)
-                    rememberRuntimeTrackSelection(trackType = override.trackType, selectedTrack = null)
-                    refreshAdjacentTrackSelections()
-                }
             }
-        }
     }
 
     private val InitialTrackOverride.trackType: Int
@@ -777,9 +790,7 @@ constructor(
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
-                .setOverrideForType(
-                    TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
-                )
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
                 .setTrackTypeDisabled(track.type, false)
                 .build()
     }
@@ -810,22 +821,22 @@ constructor(
                 .filter { it in 0 until player.mediaItemCount }
                 .mapNotNull { player.getMediaItemAt(it).mediaId.toUuidOrNull() }
         adjacentTrackRefreshJob?.cancel()
-        adjacentTrackRefreshJob =
-            viewModelScope.launch {
-                adjacentItemIds.forEach { itemId ->
-                    val rebuilt = playlistManager.rebuildPlayerItem(itemId) ?: return@forEach
-                    if (player.currentMediaItem?.mediaId != anchorMediaId) return@launch
-                    val timelineIndex =
-                        (0 until player.mediaItemCount).firstOrNull {
-                            player.getMediaItemAt(it).mediaId == itemId.toString()
-                        } ?: return@forEach
-                    items.indexOfFirst { it.itemId == itemId }
-                        .takeIf { it >= 0 }
-                        ?.let { items[it] = rebuilt }
-                    initialTrackApplicationState.reset(itemId)
-                    player.replaceMediaItem(timelineIndex, rebuilt.toMediaItem())
-                }
+        adjacentTrackRefreshJob = viewModelScope.launch {
+            adjacentItemIds.forEach { itemId ->
+                val rebuilt = playlistManager.rebuildPlayerItem(itemId) ?: return@forEach
+                if (player.currentMediaItem?.mediaId != anchorMediaId) return@launch
+                val timelineIndex =
+                    (0 until player.mediaItemCount).firstOrNull {
+                        player.getMediaItemAt(it).mediaId == itemId.toString()
+                    } ?: return@forEach
+                items
+                    .indexOfFirst { it.itemId == itemId }
+                    .takeIf { it >= 0 }
+                    ?.let { items[it] = rebuilt }
+                initialTrackApplicationState.reset(itemId)
+                player.replaceMediaItem(timelineIndex, rebuilt.toMediaItem())
             }
+        }
     }
 
     private fun updateTrackOptions(tracks: Tracks) {
@@ -883,8 +894,7 @@ constructor(
         if (!hasInitializedSynchronization() || !canEditSynchronization(kind)) return false
         val effectiveMs = playbackSynchronizationController.effective(kind)
         val mediaId = player.currentMediaItem?.mediaId ?: return false
-        val sessionToken =
-            playbackSynchronizationController.sessionToken(mediaId) ?: return false
+        val sessionToken = playbackSynchronizationController.sessionToken(mediaId) ?: return false
         playbackSynchronizationSaveCoordinator.enqueue(
             kind = kind,
             valueMs = effectiveMs,
@@ -896,8 +906,7 @@ constructor(
 
     private fun onSynchronizationSaveOutcome(outcome: PlaybackSynchronizationSaveOutcome) {
         if (
-            playbackSynchronizationController.sessionToken(outcome.mediaId) !=
-                outcome.sessionToken
+            playbackSynchronizationController.sessionToken(outcome.mediaId) != outcome.sessionToken
         ) {
             return
         }
@@ -917,11 +926,7 @@ constructor(
             is PlaybackSynchronizationSaveOutcome.Failure -> {
                 if (!outcome.shouldNotify) return
                 Timber.e(outcome.error)
-                Toast.makeText(
-                        application,
-                        R.string.synchronization_save_failed,
-                        Toast.LENGTH_LONG,
-                    )
+                Toast.makeText(application, R.string.synchronization_save_failed, Toast.LENGTH_LONG)
                     .show()
             }
         }
@@ -932,15 +937,12 @@ constructor(
         val observed =
             MpvSynchronizationDefaults(
                 audioMs =
-                    mpvSynchronization.getSynchronization(MpvSynchronizationKind.AUDIO)
-                        ?: return,
+                    mpvSynchronization.getSynchronization(MpvSynchronizationKind.AUDIO) ?: return,
                 subtitleMs =
-                    mpvSynchronization.getSynchronization(MpvSynchronizationKind.SUBTITLE)
-                        ?: return,
+                    mpvSynchronization.getSynchronization(MpvSynchronizationKind.SUBTITLE) ?: return,
             )
         val defaults = mpvSynchronizationConfigStore.readDefaults().getOrElse { observed }
-        val effective =
-            playbackSynchronizationController.onFileLoaded(mediaId, defaults, observed)
+        val effective = playbackSynchronizationController.onFileLoaded(mediaId, defaults, observed)
         mpvSynchronization.setSynchronization(MpvSynchronizationKind.AUDIO, effective.audioMs)
         mpvSynchronization.setSynchronization(MpvSynchronizationKind.SUBTITLE, effective.subtitleMs)
         updateSynchronizationUiState()
@@ -954,9 +956,9 @@ constructor(
 
     private fun hasInitializedSynchronization(): Boolean =
         ::mpvSynchronization.isInitialized &&
-            player.currentMediaItem?.mediaId?.let(
-                playbackSynchronizationController::isInitializedFor
-            ) == true
+            player.currentMediaItem
+                ?.mediaId
+                ?.let(playbackSynchronizationController::isInitializedFor) == true
 
     private fun updateSynchronizationUiState() {
         if (!::mpvSynchronization.isInitialized) return
@@ -984,8 +986,7 @@ constructor(
                             playbackSynchronizationController.effective(
                                 MpvSynchronizationKind.SUBTITLE
                             ),
-                        canEditSubtitle =
-                            canEditSynchronization(MpvSynchronizationKind.SUBTITLE),
+                        canEditSubtitle = canEditSynchronization(MpvSynchronizationKind.SUBTITLE),
                     )
             )
         }
@@ -1007,8 +1008,9 @@ constructor(
     }
 
     fun beginPlaybackPass() {
+        reportOwner.finish(playbackSnapshot())
+        playbackSnapshot()?.copy(positionMs = 0)?.let(reportOwner::begin)
         mediaSegmentPlayback.beginPlaybackPass()
-        playbackCompletionCoordinator.beginPlaybackPass()
         _uiState.update { it.copy(currentSegment = null) }
     }
 
@@ -1030,26 +1032,21 @@ constructor(
         )
     }
 
-    fun isHardwareDecodingActive(): Boolean? =
-        (player as? MPVPlayer)?.isHardwareDecodingActive()
+    fun isHardwareDecodingActive(): Boolean? = (player as? MPVPlayer)?.isHardwareDecodingActive()
 
     fun setHardwareDecodingEnabled(enabled: Boolean) {
         (player as? MPVPlayer)?.setHardwareDecodingEnabled(enabled)
     }
 
     private fun beginPlaybackPass(itemId: UUID) {
+        playbackSnapshot()
+            ?.copy(
+                trackReport = playlistManager.getPlaybackTrackReport(itemId),
+                isPaused = tvBackgrounded || !playWhenReady,
+            )
+            ?.let(reportOwner::begin)
         mediaSegmentPlayback.beginPlaybackPass(itemId = itemId)
-        playbackCompletionCoordinator.beginPlaybackPass()
         _uiState.update { it.copy(currentSegment = null) }
-    }
-
-    private suspend fun postPlaybackStop(stopReport: PlaybackStopReport) {
-        repository.postPlaybackStop(
-            stopReport.itemId,
-            stopReport.positionTicks,
-            stopReport.playedPercentage,
-            currentPlaybackTrackReport(stopReport.itemId),
-        )
     }
 
     private fun currentPlaybackTrackReport(itemId: UUID) =
@@ -1116,6 +1113,7 @@ constructor(
 
     fun skipSegment(segment: FindroidSegment) {
         if (shouldSkipToNextEpisode(segment)) {
+            reportOwner.finish(playbackSnapshot())
             player.seekToNextMediaItem()
         } else {
             player.seekTo(segment.endTicks)

@@ -243,42 +243,38 @@ class JellyfinRepositoryOfflineImpl(
 
     override suspend fun postCapabilities() {}
 
-    override suspend fun postPlaybackStart(itemId: UUID, trackReport: PlaybackTrackReport?) {}
+    override fun capturePlaybackReportingContext() = jellyfinApi.capturePlaybackReportingContext()
+
+    override suspend fun postPlaybackStart(
+        context: PlaybackReportingContext,
+        itemId: UUID,
+        isPaused: Boolean,
+        trackReport: PlaybackTrackReport?,
+    ) {}
 
     override suspend fun postPlaybackStop(
+        context: PlaybackReportingContext,
         itemId: UUID,
-        positionTicks: Long,
-        playedPercentage: Int,
+        positionTicks: Long?,
+        playedPercentage: Int?,
         trackReport: PlaybackTrackReport?,
     ) {
         withContext(Dispatchers.IO) {
-            when {
-                playedPercentage < 10 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
-                }
-                playedPercentage > 90 -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, 0)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, true)
-                }
-                else -> {
-                    database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
-                    database.setPlayed(jellyfinApi.userId!!, itemId, false)
-                }
-            }
-            database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+            database.persistPlaybackStop(context.userId, itemId, positionTicks, playedPercentage)
+            database.setUserDataToBeSynced(context.userId, itemId, true)
         }
     }
 
     override suspend fun postPlaybackProgress(
+        context: PlaybackReportingContext,
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
         trackReport: PlaybackTrackReport?,
     ) {
         withContext(Dispatchers.IO) {
-            database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
-            database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
+            database.setPlaybackPositionTicks(itemId, context.userId, positionTicks)
+            database.setUserDataToBeSynced(context.userId, itemId, true)
         }
     }
 
