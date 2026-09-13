@@ -59,6 +59,7 @@ fun MainScreen(
     navigateToLibrary: (libraryId: UUID, libraryName: String, libraryType: CollectionType) -> Unit,
     navigateToMovie: (itemId: UUID) -> Unit,
     navigateToShow: (itemId: UUID) -> Unit,
+    navigateToSeason: (itemId: UUID) -> Unit,
     navigateToPlayer: (itemId: UUID) -> Unit,
     mainViewModel: MainViewModel = hiltViewModel(),
 ) {
@@ -72,6 +73,7 @@ fun MainScreen(
         navigateToLibrary = navigateToLibrary,
         navigateToMovie = navigateToMovie,
         navigateToShow = navigateToShow,
+        navigateToSeason = navigateToSeason,
         navigateToPlayer = navigateToPlayer,
     )
 }
@@ -93,6 +95,7 @@ private fun MainScreenLayout(
     navigateToLibrary: (libraryId: UUID, libraryName: String, libraryType: CollectionType) -> Unit,
     navigateToMovie: (itemId: UUID) -> Unit,
     navigateToShow: (itemId: UUID) -> Unit,
+    navigateToSeason: (itemId: UUID) -> Unit,
     navigateToPlayer: (itemId: UUID) -> Unit,
 ) {
     var focusedTabIndex by rememberSaveable {
@@ -204,6 +207,7 @@ private fun MainScreenLayout(
                 HomeScreen(
                     navigateToMovie = navigateToMovie,
                     navigateToShow = navigateToShow,
+                    navigateToSeason = navigateToSeason,
                     navigateToPlayer = navigateToPlayer,
                     isLoading = { isLoading = it },
                 )
@@ -225,6 +229,7 @@ private fun MainScreenLayoutPreview() {
             navigateToLibrary = { _, _, _ -> },
             navigateToMovie = {},
             navigateToShow = {},
+            navigateToSeason = {},
             navigateToPlayer = {},
         )
     }

@@ -10,10 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -61,49 +58,56 @@ internal fun HomeSection(
 }
 
 @Composable
-private fun HomeSectionItem(
+internal fun HomeSectionItem(
     item: FindroidItem,
     onAction: (HomeAction) -> Unit,
     row: HomeRow,
     fallbackFocusRequester: FocusRequester?,
+    direction: Direction = Direction.HORIZONTAL,
 ) {
     val itemFocusRequester = remember { FocusRequester() }
     val focusRequester = fallbackFocusRequester ?: itemFocusRequester
     val playedAction = row.playedActionFor(item)
-    var showActions by remember { mutableStateOf(false) }
-    var restoreFocusOnDismiss by remember { mutableStateOf(false) }
+    val detailsTarget = homeDetailsTarget(item)
+    val actions = remember(item.id) { HomeActionsState() }
 
-    LaunchedEffect(showActions) {
-        if (!showActions && restoreFocusOnDismiss) {
+    LaunchedEffect(actions.visible) {
+        if (actions.takeFocusRestoration()) {
             focusRequester.requestFocus()
-            restoreFocusOnDismiss = false
         }
     }
 
     ItemCard(
         item = item,
-        direction = Direction.HORIZONTAL,
+        direction = direction,
         onClick = { onAction(HomeAction.OnItemClick(it)) },
         onLongClick =
-            if (playedAction != null) {
-                {
-                    restoreFocusOnDismiss = true
-                    showActions = true
-                }
+            if (playedAction != null || detailsTarget != null) {
+                { actions.open() }
             } else {
                 null
             },
         surfaceModifier = Modifier.focusRequester(focusRequester),
     )
 
-    if (showActions && playedAction != null) {
+    if (actions.visible) {
         HomeItemActionsDialog(
             item = item,
-            onMarkAsPlayed = {
-                showActions = false
-                onAction(playedAction)
-            },
-            onDismissRequest = { showActions = false },
+            onMarkAsPlayed =
+                playedAction?.let { action ->
+                    {
+                        actions.dismiss()
+                        onAction(action)
+                    }
+                },
+            onViewDetails =
+                detailsTarget?.let {
+                    {
+                        actions.selectAction()
+                        onAction(HomeAction.OnViewDetails(item))
+                    }
+                },
+            onDismissRequest = { actions.dismiss() },
         )
     }
 }
@@ -112,8 +116,7 @@ internal enum class HomeRow {
     Suggestions,
     Resume,
     NextUp,
-    Latest,
-    ;
+    Latest;
 
     fun playedActionFor(item: FindroidItem): HomeAction.MarkAsPlayed? =
         when (this) {

@@ -31,9 +31,11 @@ import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidShow
 import dev.jdtech.jellyfin.presentation.film.components.HomeCarousel
+import dev.jdtech.jellyfin.presentation.film.components.HomeDetailsTarget
 import dev.jdtech.jellyfin.presentation.film.components.HomeRow
 import dev.jdtech.jellyfin.presentation.film.components.HomeSection
 import dev.jdtech.jellyfin.presentation.film.components.HomeView
+import dev.jdtech.jellyfin.presentation.film.components.homeDetailsTarget
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
 import java.util.UUID
@@ -42,6 +44,7 @@ import java.util.UUID
 fun HomeScreen(
     navigateToMovie: (itemId: UUID) -> Unit,
     navigateToShow: (itemId: UUID) -> Unit,
+    navigateToSeason: (itemId: UUID) -> Unit,
     navigateToPlayer: (itemId: UUID) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
     isLoading: (Boolean) -> Unit,
@@ -57,6 +60,14 @@ fun HomeScreen(
             state = state,
             onAction = { action ->
                 when (action) {
+                    is HomeAction.OnViewDetails -> {
+                        when (val target = homeDetailsTarget(action.item)) {
+                            is HomeDetailsTarget.Movie -> navigateToMovie(target.itemId)
+                            is HomeDetailsTarget.Show -> navigateToShow(target.itemId)
+                            is HomeDetailsTarget.Season -> navigateToSeason(target.itemId)
+                            null -> Unit
+                        }
+                    }
                     is HomeAction.OnItemClick -> {
                         when (action.item) {
                             is FindroidMovie -> navigateToMovie(action.item.id)

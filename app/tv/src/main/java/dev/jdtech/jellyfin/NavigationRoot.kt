@@ -238,6 +238,9 @@ fun NavigationRoot(
                     navController.navigate(MovieRoute(itemId.toString()))
                 },
                 navigateToShow = { itemId -> navController.navigate(ShowRoute(itemId.toString())) },
+                navigateToSeason = { itemId ->
+                    navController.navigate(SeasonRoute(itemId.toString()))
+                },
                 navigateToPlayer = { itemId ->
                     navController.navigate(PlayerRoute.episode(itemId = itemId))
                 },

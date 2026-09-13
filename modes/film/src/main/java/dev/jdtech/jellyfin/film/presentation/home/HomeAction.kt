@@ -7,6 +7,8 @@ import java.util.UUID
 sealed interface HomeAction {
     data class OnItemClick(val item: FindroidItem) : HomeAction
 
+    data class OnViewDetails(val item: FindroidItem) : HomeAction
+
     data class OnLibraryClick(val library: FindroidCollection) : HomeAction
 
     data class MarkAsPlayed(val itemId: UUID) : HomeAction

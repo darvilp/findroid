@@ -35,13 +35,8 @@ fun EpisodeActionsDialog(
     onTogglePlayed: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    PlayedActionDialog(
-        title =
-            stringResource(
-                CoreR.string.episode_name,
-                episode.indexNumber,
-                episode.name,
-            ),
+    ItemActionsDialog(
+        title = stringResource(CoreR.string.episode_name, episode.indexNumber, episode.name),
         actionLabel =
             stringResource(
                 when (episode.played) {
@@ -55,11 +50,12 @@ fun EpisodeActionsDialog(
 }
 
 @Composable
-internal fun PlayedActionDialog(
+internal fun ItemActionsDialog(
     title: String,
     actionLabel: String,
-    onAction: () -> Unit,
+    onAction: (() -> Unit)?,
     onDismissRequest: () -> Unit,
+    onViewDetails: (() -> Unit)? = null,
 ) {
     val actionFocusRequester = remember { FocusRequester() }
     val confirmationKeyGuard = remember { DialogConfirmationKeyGuard() }
@@ -71,35 +67,46 @@ internal fun PlayedActionDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.widthIn(min = 420.dp, max = 640.dp),
+            modifier =
+                Modifier.widthIn(min = 420.dp, max = 640.dp).onPreviewKeyEvent { event ->
+                    val nativeEvent = event.nativeKeyEvent
+                    confirmationKeyGuard.shouldConsume(
+                        confirmKey =
+                            nativeEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                                nativeEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                                nativeEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        keyDown = nativeEvent.action == KeyEvent.ACTION_DOWN,
+                    )
+                },
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(modifier = Modifier.padding(MaterialTheme.spacings.medium)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineMedium,
-                )
+                Text(text = title, style = MaterialTheme.typography.headlineMedium)
                 Spacer(modifier = Modifier.height(MaterialTheme.spacings.medium))
-                Button(
-                    onClick = onAction,
-                    modifier =
-                        Modifier.focusRequester(actionFocusRequester).onPreviewKeyEvent { event ->
-                            val nativeEvent = event.nativeKeyEvent
-                            confirmationKeyGuard.shouldConsume(
-                                confirmKey =
-                                    nativeEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                                        nativeEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
-                                        nativeEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER,
-                                keyDown = nativeEvent.action == KeyEvent.ACTION_DOWN,
-                            )
-                        },
-                ) {
-                    Icon(
-                        painter = painterResource(CoreR.drawable.ic_check),
-                        contentDescription = null,
-                    )
-                    Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
-                    Text(text = actionLabel)
+                if (onViewDetails != null) {
+                    Button(
+                        onClick = onViewDetails,
+                        modifier = Modifier.focusRequester(actionFocusRequester),
+                    ) {
+                        Icon(painterResource(CoreR.drawable.ic_info), contentDescription = null)
+                        Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
+                        Text(stringResource(CoreR.string.view_details))
+                    }
+                }
+                if (onAction != null) {
+                    Button(
+                        onClick = onAction,
+                        modifier =
+                            if (onViewDetails == null) Modifier.focusRequester(actionFocusRequester)
+                            else Modifier,
+                    ) {
+                        Icon(
+                            painter = painterResource(CoreR.drawable.ic_check),
+                            contentDescription = null,
+                        )
+                        Spacer(modifier = Modifier.width(MaterialTheme.spacings.small))
+                        Text(text = actionLabel)
+                    }
                 }
             }
         }

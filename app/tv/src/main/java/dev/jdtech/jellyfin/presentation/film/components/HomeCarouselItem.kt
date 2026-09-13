@@ -10,8 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -22,7 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ClickableSurfaceScale
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.ScrollPauseHandle
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -35,7 +42,24 @@ import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
 import dev.jdtech.jellyfin.presentation.theme.spacings
 
 @Composable
-fun HomeCarouselItem(item: FindroidItem, onAction: (HomeAction) -> Unit) {
+@OptIn(ExperimentalTvMaterial3Api::class)
+fun HomeCarouselItem(
+    item: FindroidItem,
+    onAction: (HomeAction) -> Unit,
+    pauseAutoScroll: (() -> ScrollPauseHandle)? = null,
+) {
+    val focusRequester = remember(item.id) { FocusRequester() }
+    val actions = remember(item.id) { HomeActionsState() }
+    val detailsTarget = homeDetailsTarget(item)
+
+    DisposableEffect(actions.visible) {
+        val pauseHandle = if (actions.visible) pauseAutoScroll?.invoke() else null
+        onDispose { pauseHandle?.resumeAutoScroll() }
+    }
+    LaunchedEffect(actions.visible) {
+        if (actions.takeFocusRestoration()) focusRequester.requestFocus()
+    }
+
     val colorStops =
         arrayOf(
             0.0f to Color.Black.copy(alpha = 0.1f),
@@ -45,6 +69,8 @@ fun HomeCarouselItem(item: FindroidItem, onAction: (HomeAction) -> Unit) {
 
     Surface(
         onClick = { onAction(HomeAction.OnItemClick(item)) },
+        onLongClick = detailsTarget?.let { { actions.open() } },
+        modifier = Modifier.focusRequester(focusRequester),
         shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.large),
         border =
             ClickableSurfaceDefaults.border(
@@ -105,9 +131,24 @@ fun HomeCarouselItem(item: FindroidItem, onAction: (HomeAction) -> Unit) {
             }
         }
     }
+    if (actions.visible) {
+        HomeItemActionsDialog(
+            item = item,
+            onMarkAsPlayed = null,
+            onViewDetails =
+                detailsTarget?.let {
+                    {
+                        actions.selectAction()
+                        onAction(HomeAction.OnViewDetails(item))
+                    }
+                },
+            onDismissRequest = { actions.dismiss() },
+        )
+    }
 }
 
 @Composable
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Preview(showBackground = true)
 private fun HomeCarouselItemPreview() {
     FindroidTheme { HomeCarouselItem(item = dummyMovie, onAction = {}) }
