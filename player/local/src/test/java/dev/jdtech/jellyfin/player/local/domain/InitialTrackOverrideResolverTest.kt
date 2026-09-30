@@ -11,6 +11,198 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class InitialTrackOverrideResolverTest {
+    private fun item() =
+        PlayerItem(
+            name = "Episode",
+            itemId = UUID.randomUUID(),
+            mediaSourceId = "source",
+            playbackPosition = 0,
+            hasServerTrackDefaults = true,
+            defaultAudioStreamIndex = 1,
+            defaultSubtitleStreamIndex = 3,
+        )
+
+    private fun runtimeSubtitle() =
+        runtimeAudio(3)
+            .copy(
+                type = C.TRACK_TYPE_TEXT,
+                label = "English",
+                rawLanguage = "eng",
+                codec = "text/x-ssa",
+            )
+
+    @Test
+    fun `server defaults select both tracks without teaching the queue`() {
+        assertEquals(
+            listOf(
+                InitialTrackOverride.Select(runtimeAudio(2), false),
+                InitialTrackOverride.Select(runtimeSubtitle(), false),
+            ),
+            InitialTrackOverrideResolver.resolve(
+                item(),
+                listOf(audio(1), subtitle(3)),
+                listOf(runtimeAudio(2), runtimeSubtitle()),
+            ),
+        )
+    }
+
+    @Test
+    fun `one explicit type does not suppress the other server default`() {
+        val streams = listOf(audio(1), subtitle(3))
+        val tracks = listOf(runtimeAudio(2), runtimeSubtitle())
+        assertEquals(
+            listOf(
+                InitialTrackOverride.Select(runtimeAudio(2)),
+                InitialTrackOverride.Select(runtimeSubtitle(), false),
+            ),
+            InitialTrackOverrideResolver.resolve(
+                item().copy(initialAudioStreamIndex = 1),
+                streams,
+                tracks,
+            ),
+        )
+        assertEquals(
+            listOf(
+                InitialTrackOverride.Select(runtimeAudio(2), false),
+                InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT),
+            ),
+            InitialTrackOverrideResolver.resolve(
+                item().copy(initialSubtitleStreamIndex = -1),
+                streams,
+                tracks,
+            ),
+        )
+    }
+
+    @Test
+    fun `invalid audio default cannot select a subtitle as audio`() {
+        assertEquals(
+            listOf(InitialTrackOverride.Select(runtimeSubtitle(), false)),
+            InitialTrackOverrideResolver.resolve(
+                item().copy(defaultAudioStreamIndex = 3),
+                listOf(audio(1), subtitle(3)),
+                listOf(runtimeAudio(2), runtimeSubtitle()),
+            ),
+        )
+    }
+
+    @Test
+    fun `local languages independently suppress server choices`() {
+        val streams = listOf(audio(1), subtitle(3))
+        val tracks = listOf(runtimeAudio(2), runtimeSubtitle())
+        assertEquals(
+            listOf(InitialTrackOverride.Select(runtimeSubtitle(), false)),
+            InitialTrackOverrideResolver.resolve(
+                item(),
+                streams,
+                tracks,
+                preferredAudioLanguage = "eng",
+            ),
+        )
+        assertEquals(
+            listOf(InitialTrackOverride.Select(runtimeAudio(2), false)),
+            InitialTrackOverrideResolver.resolve(
+                item(),
+                streams,
+                tracks,
+                preferredSubtitleLanguage = "jpn",
+            ),
+        )
+        assertEquals(
+            emptyList<InitialTrackOverride>(),
+            InitialTrackOverrideResolver.resolve(item(), streams, tracks, "eng", "jpn"),
+        )
+    }
+
+    @Test
+    fun `explicit choices override local languages and remain queue intent`() {
+        assertEquals(
+            listOf(
+                InitialTrackOverride.Select(runtimeAudio(2)),
+                InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT),
+            ),
+            InitialTrackOverrideResolver.resolve(
+                item().copy(initialAudioStreamIndex = 1, initialSubtitleStreamIndex = -1),
+                listOf(audio(1), subtitle(3)),
+                listOf(runtimeAudio(2), runtimeSubtitle()),
+                "eng",
+                "eng",
+            ),
+        )
+    }
+
+    @Test
+    fun `remote no subtitle and invalid subtitle disable while offline missing defaults do not`() {
+        for (index in listOf(null, -1, 99, 1)) {
+            assertEquals(
+                listOf(InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT, false)),
+                InitialTrackOverrideResolver.resolve(
+                    item().copy(defaultAudioStreamIndex = null, defaultSubtitleStreamIndex = index),
+                    listOf(audio(1), subtitle(3)),
+                    listOf(runtimeSubtitle()),
+                ),
+            )
+        }
+        assertEquals(
+            emptyList<InitialTrackOverride>(),
+            InitialTrackOverrideResolver.resolve(
+                item().copy(hasServerTrackDefaults = false),
+                emptyList(),
+                emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `unavailable subtitle stays off but can resolve on a later callback`() {
+        val source = item().copy(defaultAudioStreamIndex = null)
+        assertEquals(
+            listOf(InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT, false, pending = true)),
+            InitialTrackOverrideResolver.resolve(source, listOf(subtitle(3)), emptyList()),
+        )
+        assertEquals(
+            listOf(InitialTrackOverride.Select(runtimeSubtitle(), false)),
+            InitialTrackOverrideResolver.resolve(
+                source,
+                listOf(subtitle(3)),
+                listOf(runtimeSubtitle()),
+            ),
+        )
+    }
+
+    @Test
+    fun `external subtitle uses its server index and unsupported audio is ignored`() {
+        val external = subtitle(3).copy(isExternal = true, path = "https://example.invalid/sub.ass")
+        val track = runtimeSubtitle().copy(id = "3")
+        assertEquals(
+            listOf(InitialTrackOverride.Select(track, false)),
+            InitialTrackOverrideResolver.resolve(
+                item(),
+                listOf(audio(1), external),
+                listOf(runtimeAudio(2).copy(supported = false), track),
+            ),
+        )
+    }
+
+    @Test
+    fun `same item can have different server defaults in a new user session`() {
+        val source = item().copy(defaultAudioStreamIndex = null)
+        val streams = listOf(subtitle(3))
+        val tracks = listOf(runtimeSubtitle())
+        assertEquals(
+            listOf(InitialTrackOverride.Select(runtimeSubtitle(), false)),
+            InitialTrackOverrideResolver.resolve(source, streams, tracks),
+        )
+        assertEquals(
+            listOf(InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT, false)),
+            InitialTrackOverrideResolver.resolve(
+                source.copy(defaultSubtitleStreamIndex = null),
+                streams,
+                tracks,
+            ),
+        )
+    }
+
     @Test
     fun `exact audio and subtitle off become runtime override actions`() {
         val item =

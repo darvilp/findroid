@@ -3,11 +3,12 @@ package dev.jdtech.jellyfin.presentation.film
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.jdtech.jellyfin.models.InitialTrackSelection
 import dev.jdtech.jellyfin.models.FindroidEpisode
+import dev.jdtech.jellyfin.models.InitialTrackSelection
 import dev.jdtech.jellyfin.models.PlaybackTrackChoices
 import dev.jdtech.jellyfin.models.playbackTrackChoices
 import dev.jdtech.jellyfin.repository.JellyfinRepository
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,8 @@ data class PreplayTrackSelectionState(
     val selectedSubtitleStreamIndex: Int? = null,
     val loading: Boolean = false,
     val error: Throwable? = null,
+    val preferredAudioLanguage: String? = null,
+    val preferredSubtitleLanguage: String? = null,
 ) {
     fun initialTrackSelection(expectedItemId: UUID? = null): InitialTrackSelection? {
         val currentChoices = choices ?: return null
@@ -41,7 +44,11 @@ data class PreplayTrackSelectionState(
             referenceItemId = newChoices.itemId,
             choices = newChoices,
             selectedAudioStreamIndex =
-                rematchSelection(selectedAudioStreamIndex, choices?.audio.orEmpty(), newChoices.audio),
+                rematchSelection(
+                    selectedAudioStreamIndex,
+                    choices?.audio.orEmpty(),
+                    newChoices.audio,
+                ),
             selectedSubtitleStreamIndex =
                 if (selectedSubtitleStreamIndex == InitialTrackSelection.SUBTITLE_OFF) {
                     InitialTrackSelection.SUBTITLE_OFF
@@ -83,12 +90,27 @@ internal fun FindroidEpisode.trackReferenceLabel(): String =
 @HiltViewModel
 class PreplayTrackSelectionViewModel
 @Inject
-constructor(private val repository: JellyfinRepository) : ViewModel() {
-    private val _state = MutableStateFlow(PreplayTrackSelectionState())
+constructor(private val repository: JellyfinRepository, private val preferences: AppPreferences) :
+    ViewModel() {
+    private val _state =
+        MutableStateFlow(
+            PreplayTrackSelectionState(
+                preferredAudioLanguage = preferences.getValue(preferences.preferredAudioLanguage),
+                preferredSubtitleLanguage =
+                    preferences.getValue(preferences.preferredSubtitleLanguage),
+            )
+        )
     val state = _state.asStateFlow()
     private var loadJob: Job? = null
 
     fun load(referenceItemId: UUID) {
+        _state.update {
+            it.copy(
+                preferredAudioLanguage = preferences.getValue(preferences.preferredAudioLanguage),
+                preferredSubtitleLanguage =
+                    preferences.getValue(preferences.preferredSubtitleLanguage),
+            )
+        }
         if (_state.value.referenceItemId == referenceItemId && _state.value.choices != null) return
         val previousState = _state.value
         _state.value =
@@ -101,7 +123,10 @@ constructor(private val repository: JellyfinRepository) : ViewModel() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val choices = repository.getMediaSources(referenceItemId).playbackTrackChoices(referenceItemId)
+                val choices =
+                    repository
+                        .getMediaSources(referenceItemId)
+                        .playbackTrackChoices(referenceItemId)
                 if (_state.value.referenceItemId != referenceItemId) return@launch
                 _state.update {
                     if (choices == null) {

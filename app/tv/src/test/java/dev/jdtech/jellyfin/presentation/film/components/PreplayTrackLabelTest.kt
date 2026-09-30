@@ -7,6 +7,53 @@ import org.junit.Test
 
 class PreplayTrackLabelTest {
     @Test
+    fun `local language label wins over server default but not explicit selection`() {
+        val choice = track(displayTitle = "Japanese", language = "jpn", channelLayout = "stereo")
+        fun label(selected: Int?, language: String?) =
+            preplaySelectionLabel(
+                listOf(choice),
+                selected,
+                choice.streamIndex,
+                PreplayTrackKind.Audio,
+                language,
+                true,
+                "Use default",
+                "Off",
+                "Unknown",
+                Locale.ENGLISH,
+            )
+        assertEquals("Use default — English", label(null, "en"))
+        assertEquals(
+            choice.preplayLabel(PreplayTrackKind.Audio, Locale.ENGLISH).compact,
+            label(choice.streamIndex, "en"),
+        )
+        assertEquals(
+            "Use default — ${choice.preplayLabel(PreplayTrackKind.Audio, Locale.ENGLISH).compact}",
+            label(null, null),
+        )
+    }
+
+    @Test
+    fun `server no subtitle is labelled off only after defaults load`() {
+        fun label(loaded: Boolean, language: String? = null) =
+            preplaySelectionLabel(
+                emptyList(),
+                null,
+                null,
+                PreplayTrackKind.Subtitle,
+                language,
+                loaded,
+                "Use default",
+                "Off",
+                "Unknown",
+                Locale.ENGLISH,
+            )
+        assertEquals("Use default — Off", label(true))
+        assertEquals("Use default", label(false))
+        assertEquals("Use default — English", label(true, "en"))
+    }
+
+    @Test
     fun `audio label does not repeat metadata from a long server display title`() {
         val choice =
             track(

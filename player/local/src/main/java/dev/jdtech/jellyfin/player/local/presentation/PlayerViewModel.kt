@@ -181,6 +181,7 @@ constructor(
     private val chapterNavigationController = ChapterNavigationController()
     private val playlistNavigationController = PlaylistNavigationController()
     private val initialTrackApplicationState = InitialTrackApplicationState()
+    private var updatingInitialTracks = false
     private val playbackSynchronizationController = PlaybackSynchronizationController()
     private val playbackSynchronizationSaveCoordinator =
         PlaybackSynchronizationSaveCoordinator(
@@ -510,6 +511,22 @@ constructor(
         }
         val itemId = transitionedItemId ?: return
         initialTrackApplicationState.reset(itemId)
+        // Exact overrides and disabled text state belong to the old item. Language preferences
+        // remain on the parameters; deliberate queue choices are resolved for the new item.
+        updatingInitialTracks = true
+        try {
+            player.trackSelectionParameters =
+                player.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+        } finally {
+            updatingInitialTracks = false
+        }
+        // Wait for the backend's track event: currentTracks can still describe the previous file.
         beginPlaybackPass(itemId = itemId)
         viewModelScope.launch {
             try {
@@ -666,6 +683,7 @@ constructor(
      */
     fun switchToTrack(trackType: @C.TrackType Int, groupIndex: Int?, trackIndex: Int?): Boolean {
         if (groupIndex == null && trackIndex == null) {
+            markManualTrackSelection(trackType)
             player.trackSelectionParameters =
                 player.trackSelectionParameters
                     .buildUpon()
@@ -692,6 +710,7 @@ constructor(
             return false
         }
 
+        markManualTrackSelection(trackType)
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -706,7 +725,19 @@ constructor(
 
     override fun onTracksChanged(tracks: Tracks) {
         updateTrackOptions(tracks)
-        applyInitialTrackSelection(tracks)
+        if (updatingInitialTracks) return
+        updatingInitialTracks = true
+        try {
+            applyInitialTrackSelection(tracks)
+        } finally {
+            updatingInitialTracks = false
+        }
+    }
+
+    private fun markManualTrackSelection(trackType: Int) {
+        player.currentMediaItem?.mediaId?.toUuidOrNull()?.let {
+            initialTrackApplicationState.markApplied(it, trackType)
+        }
     }
 
     private fun applyInitialTrackSelection(tracks: Tracks) {
@@ -720,6 +751,10 @@ constructor(
                 item = item,
                 jellyfinStreams = playlistManager.getMediaStreams(itemId),
                 runtimeTracks = runtimeTracks,
+                preferredAudioLanguage =
+                    appPreferences.getValue(appPreferences.preferredAudioLanguage),
+                preferredSubtitleLanguage =
+                    appPreferences.getValue(appPreferences.preferredSubtitleLanguage),
             )
         val resolvedTypes = overrides.mapTo(mutableSetOf()) { it.trackType }
         val unresolved = buildMap {
@@ -752,22 +787,34 @@ constructor(
                             // Track parameter updates may synchronously emit another callback.
                             initialTrackApplicationState.markApplied(itemId, override.trackType)
                             applyExactTrackOverride(override.track)
-                            rememberRuntimeTrackSelection(
-                                trackType = override.track.type,
-                                selectedTrack = override.track,
-                            )
-                            refreshAdjacentTrackSelections()
+                            if (override.remember) {
+                                rememberRuntimeTrackSelection(
+                                    trackType = override.track.type,
+                                    selectedTrack = override.track,
+                                )
+                                refreshAdjacentTrackSelections()
+                            }
                         }
                     }
                     is InitialTrackOverride.Disable -> {
                         // Track parameter updates may synchronously emit another callback.
-                        initialTrackApplicationState.markApplied(itemId, override.trackType)
-                        disableTrackType(override.trackType)
-                        rememberRuntimeTrackSelection(
-                            trackType = override.trackType,
-                            selectedTrack = null,
-                        )
-                        refreshAdjacentTrackSelections()
+                        if (!override.pending) {
+                            initialTrackApplicationState.markApplied(itemId, override.trackType)
+                        }
+                        if (
+                            !player.trackSelectionParameters.disabledTrackTypes.contains(
+                                override.trackType
+                            )
+                        ) {
+                            disableTrackType(override.trackType)
+                        }
+                        if (override.remember) {
+                            rememberRuntimeTrackSelection(
+                                trackType = override.trackType,
+                                selectedTrack = null,
+                            )
+                            refreshAdjacentTrackSelections()
+                        }
                     }
                 }
             }
