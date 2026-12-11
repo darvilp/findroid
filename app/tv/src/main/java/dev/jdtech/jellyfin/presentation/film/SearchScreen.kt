@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,8 +104,8 @@ private fun SearchScreenLayout(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
-    val resultFocusRequesters =
-        remember(results.map { it.id }) { results.associate { it.id to FocusRequester() } }
+    val gridState = rememberLazyGridState()
+    val resultFocusRequester = remember { FocusRequester() }
     var resultFocusPending by remember { mutableStateOf(false) }
 
     fun requestResultFocus() {
@@ -132,23 +133,24 @@ private fun SearchScreenLayout(
         }
     }
 
-    LaunchedEffect(resultFocusPending, state.query, results, rememberedItemId) {
-        val target =
-            searchFocusTarget(
-                event =
-                    if (resultFocusPending) {
-                        SearchFocusEvent.ResultsRequested
-                    } else {
-                        SearchFocusEvent.ResultsChanged
-                    },
-                query = state.query,
-                results = results,
-                rememberedItemId = rememberedItemId,
-            )
-        if (target is SearchFocusTarget.Result) {
-            resultFocusRequesters[target.itemId]?.requestFocus()
-            resultFocusPending = false
+    val focusTarget =
+        searchFocusTarget(
+            event =
+                if (resultFocusPending) SearchFocusEvent.ResultsRequested
+                else SearchFocusEvent.ResultsChanged,
+            query = state.query,
+            results = results,
+            rememberedItemId = rememberedItemId,
+        )
+            as? SearchFocusTarget.Result
+    LaunchedEffect(focusTarget, results) {
+        val target = focusTarget ?: return@LaunchedEffect
+        // Switching tabs can dispose the grid while MainScreen retains a distant selection.
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.key == target.itemId }) {
+            gridState.scrollToItem(results.indexOfFirst { it.id == target.itemId })
         }
+        resultFocusRequester.requestFocus()
+        resultFocusPending = false
     }
 
     Column(
@@ -246,6 +248,7 @@ private fun SearchScreenLayout(
                 results.isNotEmpty() -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(SEARCH_COLUMN_COUNT),
+                        state = gridState,
                         horizontalArrangement =
                             Arrangement.spacedBy(MaterialTheme.spacings.default),
                         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.default),
@@ -253,14 +256,17 @@ private fun SearchScreenLayout(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(results, key = { _, item -> item.id }) { index, item ->
-                            val requester = resultFocusRequesters.getValue(item.id)
                             ItemCard(
                                 item = item,
                                 direction = Direction.VERTICAL,
                                 onClick = { onAction(SearchAction.OnItemClick(item)) },
                                 modifier = Modifier.animateItem(),
                                 surfaceModifier =
-                                    Modifier.focusRequester(requester)
+                                    Modifier.then(
+                                            if (item.id == focusTarget?.itemId)
+                                                Modifier.focusRequester(resultFocusRequester)
+                                            else Modifier,
+                                        )
                                         .onFocusChanged { focusState ->
                                             if (focusState.isFocused) {
                                                 onRememberedItemChange(item.id)
