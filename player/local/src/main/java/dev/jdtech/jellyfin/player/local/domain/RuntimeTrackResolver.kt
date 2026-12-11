@@ -26,8 +26,7 @@ object RuntimeTrackResolver {
                 RuntimeCandidate(
                     track = track,
                     score = track.scoreAgainst(fingerprint, ordinal),
-                    exactTitle =
-                        track.label.normalizedRuntimeMetadata() == fingerprint.displayTitle,
+                    exactTitle = track.matchesTitle(fingerprint),
                     sameOrdinal = ordinal == fingerprint.ordinalWithinType,
                 )
             }
@@ -57,18 +56,19 @@ object RuntimeTrackResolver {
                     ) == true
             }
 
+    private fun Track.matchesTitle(fingerprint: QueueTrackFingerprint): Boolean =
+        fingerprint.displayTitle != null &&
+            label.normalizedRuntimeMetadata() == fingerprint.displayTitle
+
     private fun Track.scoreAgainst(fingerprint: QueueTrackFingerprint, ordinal: Int): Int {
         var score = 0
         val language = rawLanguage.normalizedLanguage()
-        if (
-            language != null &&
-                language != "und" &&
-                language == fingerprint.language.normalizedLanguage()
-        ) {
+        if (language != null && fingerprint.language != null) {
+            if (language != fingerprint.language) return 0
             score += 2
         }
-        if (label.normalizedRuntimeMetadata() == fingerprint.displayTitle) score += 2
-        if (codec.normalizedCodec() == fingerprint.codec.normalizedCodec()) score += 1
+        if (matchesTitle(fingerprint)) score += 2
+        if (codec.normalizedCodec()?.equals(fingerprint.codec.normalizedCodec()) == true) score += 1
         if (ordinal == fingerprint.ordinalWithinType) score += 1
         return score
     }
@@ -103,11 +103,11 @@ private fun String?.normalizedCodec(): String? =
         }
     }
 
-private fun String?.normalizedLanguage(): String? {
+internal fun String?.normalizedLanguage(): String? {
     val value = normalizedRuntimeMetadata() ?: return null
-    if (value == "und") return value
+    if (value == "und") return null
     return try {
-        Locale.forLanguageTag(value).isO3Language.lowercase()
+        Locale.forLanguageTag(value).isO3Language.lowercase().ifBlank { null }
     } catch (_: Exception) {
         value
     }
