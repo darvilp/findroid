@@ -10,6 +10,27 @@ import org.junit.Test
 
 class RuntimeTrackResolverTest {
     @Test
+    fun `absent labels and codecs cannot select an unrelated track`() {
+        val selected = subtitle(4, "").copy(isExternal = false, codec = "")
+        val candidate =
+            runtimeTrack(0, "1", "").copy(rawLanguage = "fra", label = null, codec = null)
+
+        assertNull(RuntimeTrackResolver.resolve(4, listOf(selected), listOf(candidate)))
+    }
+
+    @Test
+    fun `matching title and ordinal do not override a different known language`() {
+        val selected = subtitle(4, "Full").copy(isExternal = false)
+        val wrong = runtimeTrack(0, "1", "Full").copy(rawLanguage = "fra")
+        val correct = runtimeTrack(1, "2", "English").copy(rawLanguage = "en")
+
+        assertEquals(
+            correct,
+            RuntimeTrackResolver.resolve(4, listOf(selected), listOf(wrong, correct)),
+        )
+    }
+
+    @Test
     fun `external subtitle resolves by its explicit Jellyfin stream id`() {
         val streams = listOf(subtitle(index = 4, title = "Full Subtitles"))
         val runtimeTracks =

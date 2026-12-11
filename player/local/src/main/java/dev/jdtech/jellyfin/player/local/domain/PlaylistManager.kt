@@ -7,7 +7,6 @@ import dev.jdtech.jellyfin.models.FindroidChapter
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMediaStream
-import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSourceType
 import dev.jdtech.jellyfin.models.FindroidSources
 import dev.jdtech.jellyfin.models.InitialTrackSelection
@@ -21,20 +20,22 @@ import dev.jdtech.jellyfin.player.core.domain.models.TrickplayInfo
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.MediaStreamType
 import timber.log.Timber
 
 class PlaylistManager @Inject internal constructor(private val repository: JellyfinRepository) {
-    private var startItem: FindroidItem? = null
     private var items: List<FindroidItem> = emptyList()
     private val playerItems: MutableList<PlayerItem> = mutableListOf()
     private val mediaStreamsByItem: MutableMap<UUID, List<FindroidMediaStream>> = mutableMapOf()
     private var queueAudioFingerprint: QueueTrackFingerprint? = null
     private var queueSubtitleMemory: QueueSubtitleMemory? = null
     private var queueTrackSelectionVersion: Long = 0
-    var currentItemIndex: Int = 0
+    private var currentItemIndex: Int = 0
 
     suspend fun getInitialItem(
         itemId: UUID,
@@ -85,7 +86,8 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                         return null
                     }
 
-                    val episode = nextUpEpisode ?: episodes.first()
+                    val episode =
+                        episodes.firstOrNull { it.id == nextUpEpisode?.id } ?: episodes.first()
 
                     items = episodes
                     episode
@@ -112,6 +114,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 }
                 BaseItemKind.EPISODE -> {
                     val episode = repository.getEpisode(itemId)
+                    if (!episode.isAvailableForPlayback()) return null
 
                     val episodes =
                         repository
@@ -122,7 +125,8 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                             )
                             .let(::availablePlaylistEpisodes)
 
-                    items = episodes
+                    // A direct episode lookup can succeed even if the season list omits it.
+                    items = if (episodes.any { it.id == itemId }) episodes else listOf(episode)
                     episode
                 }
                 else -> null
@@ -131,8 +135,6 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         if (initialItem == null) {
             return null
         }
-
-        startItem = initialItem
 
         currentItemIndex = items.indexOfFirst { it.id == initialItem.id }
 
@@ -149,72 +151,29 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         return playerItem
     }
 
-    suspend fun getPreviousPlayerItem(): PlayerItem? {
-        Timber.d("Retrieving previous player item")
+    suspend fun getPreviousPlayerItem(): PlayerItem? = getAdjacentPlayerItem(-1)
 
-        val itemIndex = currentItemIndex - 1
-        val playerItem =
-            when (startItem) {
-                is FindroidMovie -> null
-                is FindroidEpisode -> {
-                    if (currentItemIndex == 0) {
-                        null
-                    } else {
-                        val item = items[itemIndex]
-                        if (playerItems.firstOrNull { it.itemId == item.id } == null) {
-                            try {
-                                item.toPlayerItem(null, 0L, requestedTrackSelection = null)
-                            } catch (e: Exception) {
-                                Timber.e("Failed to retrieve previous player item: $e")
-                                null
-                            }
-                        } else {
-                            null
-                        }
-                    }
-                }
-                else -> null
+    suspend fun getNextPlayerItem(): PlayerItem? = getAdjacentPlayerItem(1)
+
+    private suspend fun getAdjacentPlayerItem(offset: Int): PlayerItem? {
+        val anchor = currentItemIndex
+        if (anchor !in items.indices) return null
+        val item = items.getOrNull(anchor + offset) ?: return null
+        if (playerItems.any { it.itemId == item.id }) return null
+
+        val loaded =
+            try {
+                item.toPlayerItem(null, 0L, requestedTrackSelection = null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to retrieve adjacent player item")
+                return null
             }
-
-        if (playerItem != null) {
-            playerItems.add(playerItem)
-        }
-
-        return playerItem
-    }
-
-    suspend fun getNextPlayerItem(): PlayerItem? {
-        Timber.d("Retrieving next player item")
-
-        val itemIndex = currentItemIndex + 1
-        val playerItem =
-            when (startItem) {
-                is FindroidMovie -> null
-                is FindroidEpisode -> {
-                    if (currentItemIndex == items.lastIndex) {
-                        null
-                    } else {
-                        val item = items[itemIndex]
-                        if (playerItems.firstOrNull { it.itemId == item.id } == null) {
-                            try {
-                                item.toPlayerItem(null, 0L, requestedTrackSelection = null)
-                            } catch (e: Exception) {
-                                Timber.e("Failed to retrieve next player item: $e")
-                                null
-                            }
-                        } else {
-                            null
-                        }
-                    }
-                }
-                else -> null
-            }
-
-        if (playerItem != null) {
-            playerItems.add(playerItem)
-        }
-
-        return playerItem
+        // A remote skip during the source lookup changes where this item would be inserted.
+        if (currentItemIndex != anchor || playerItems.any { it.itemId == item.id }) return null
+        playerItems.add(loaded)
+        return loaded
     }
 
     fun setCurrentMediaItemIndex(itemId: UUID) {
@@ -340,6 +299,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 includePath = true,
                 initialTrackSelection = candidateSelection,
             )
+        currentCoroutineContext().ensureActive()
         val resolved =
             if (mediaSourceIndex != null && candidateSelection == null) {
                 ResolvedPlaybackSource(mediaSources[mediaSourceIndex], null)

@@ -8,6 +8,17 @@ import org.junit.Test
 
 class QueueTrackSelectionResolverTest {
     @Test
+    fun `a generic title and matching codec cannot change languages across episodes`() {
+        val selected = subtitle(2, "eng", "Full", "ass")
+        val wrong = subtitle(7, "fra", "Full", "ass")
+        val correct = subtitle(8, "en", "English", "ass")
+        val fingerprint = QueueTrackFingerprint.fromStream(selected, listOf(selected))!!
+
+        assertNull(QueueTrackSelectionResolver.resolve(fingerprint, listOf(wrong)))
+        assertEquals(8, QueueTrackSelectionResolver.resolve(fingerprint, listOf(wrong, correct)))
+    }
+
+    @Test
     fun `selected subtitle follows the same semantic track when stream indices change`() {
         val previousStreams =
             listOf(

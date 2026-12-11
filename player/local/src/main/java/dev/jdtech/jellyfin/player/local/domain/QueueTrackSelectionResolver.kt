@@ -33,7 +33,7 @@ data class QueueTrackFingerprint(
             if (ordinal < 0) return null
             return QueueTrackFingerprint(
                 type = stream.type,
-                language = stream.language.normalizedMetadata(),
+                language = stream.language.normalizedLanguage(),
                 displayTitle = stream.preferredTitle().normalizedMetadata(),
                 codec = stream.codec.normalizedMetadata(),
                 channelLayout = stream.channelLayout.normalizedMetadata(),
@@ -86,8 +86,11 @@ object QueueTrackSelectionResolver {
         val exactTitle = title != null && title == fingerprint.displayTitle
         val sameOrdinal = ordinal == fingerprint.ordinalWithinType
         var score = 0
-        val language = language.normalizedMetadata()
-        if (language != null && language != "und" && language == fingerprint.language) score += 2
+        val language = language.normalizedLanguage()
+        if (language != null && fingerprint.language != null) {
+            if (language != fingerprint.language) return null
+            score += 2
+        }
         if (exactTitle) score += 2
         if (codec.normalizedMetadata()?.equals(fingerprint.codec) == true) score += 1
         if (sameOrdinal) score += 1

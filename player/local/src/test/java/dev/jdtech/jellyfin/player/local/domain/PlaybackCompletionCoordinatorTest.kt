@@ -1,11 +1,46 @@
 package dev.jdtech.jellyfin.player.local.domain
 
+import dev.jdtech.jellyfin.models.PlaybackTrackReport
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaybackCompletionCoordinatorTest {
+    @Test
+    fun `stop reports snapshot the media source before the player is released`() {
+        val itemId = UUID.randomUUID()
+        val selection = PlaybackTrackReport("selected-source", 2, 4)
+        var reads = 0
+        val coordinator = PlaybackCompletionCoordinator {
+            assertEquals(itemId, it)
+            reads++
+            selection
+        }
+        val manual = coordinator.releaseStopReport(itemId, 300L, 1_000L)
+        assertEquals(selection, manual?.trackReport)
+        assertEquals(1, reads)
+
+        coordinator.beginPlaybackPass()
+        val ended = coordinator.claimTerminalCompletion(itemId, 1_000L, 1_000L)!!
+        assertEquals(selection, ended.stopReport?.trackReport)
+        assertEquals(ended.stopReport, coordinator.releaseStopReport(null, -1L, -1L))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `a late confirmation from an earlier play does not discard a new stop`() {
+        val itemId = UUID.randomUUID()
+        val coordinator = PlaybackCompletionCoordinator()
+        val first = coordinator.claimTerminalCompletion(itemId, 1000L, 1000L)!!
+        coordinator.beginPlaybackPass()
+        val second = coordinator.claimTerminalCompletion(itemId, 1000L, 1000L)!!
+
+        coordinator.confirmReported(first.stopReport!!)
+
+        assertEquals(second.stopReport, coordinator.releaseStopReport(itemId, 1000L, 1000L))
+    }
+
     @Test
     fun `natural completion reports the full duration exactly once`() {
         val itemId = UUID.fromString("9094ff80-cd70-475a-94f8-4528e53114a1")
