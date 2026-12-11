@@ -65,6 +65,7 @@ import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationKind
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -143,7 +144,9 @@ constructor(
     private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
     private val mediaSegmentPlayback = MediaSegmentPlayback()
-    private val playbackCompletionCoordinator = PlaybackCompletionCoordinator()
+    // Snapshot tracks on the player thread. The delayed stop can run after player.release().
+    private val playbackCompletionCoordinator =
+        PlaybackCompletionCoordinator(::currentPlaybackTrackReport)
     private val playbackRestartController = PlaybackRestartController()
     private val chapterNavigationController = ChapterNavigationController()
     private val playlistNavigationController = PlaylistNavigationController()
@@ -162,6 +165,7 @@ constructor(
     private lateinit var mpvSynchronization: MpvSynchronization
     private val onMpvFileLoaded = { synchronizeMpvFile() }
     private var adjacentTrackRefreshJob: Job? = null
+    private var mediaTransitionJob: Job? = null
 
     // Segments preferences
     var segmentsSkipButton: Boolean = false
@@ -328,7 +332,11 @@ constructor(
             }
 
             val startPosition =
-                if (playbackPosition == 0L) {
+                if (
+                    playbackPosition == 0L ||
+                        savedStateHandle.get<String>("positionItemId") !=
+                            startItem.itemId.toString()
+                ) {
                     items.getOrNull(currentMediaItemIndex)?.playbackPosition ?: C.TIME_UNSET
                 } else {
                     playbackPosition
@@ -374,15 +382,15 @@ constructor(
                 positionMs = player.currentPosition,
                 durationMs = player.duration,
             )
-        GlobalScope.launch {
-            delay(200L)
-            try {
-                if (stopReport != null) {
+        if (stopReport != null) {
+            GlobalScope.launch {
+                delay(200L)
+                try {
                     Timber.d("Sending playback stop")
                     postPlaybackStop(stopReport)
+                } catch (e: Exception) {
+                    Timber.e(e)
                 }
-            } catch (e: Exception) {
-                Timber.e(e)
             }
         }
 
@@ -400,19 +408,20 @@ constructor(
     fun updatePlaybackProgress() {
         Timber.d("Updating playback progress")
         viewModelScope.launch(Dispatchers.Main) {
-            savedStateHandle["position"] = player.currentPosition
-            if (player.currentMediaItem != null && player.currentMediaItem!!.mediaId.isNotEmpty()) {
-                val itemId = UUID.fromString(player.currentMediaItem!!.mediaId)
-                try {
-                    repository.postPlaybackProgress(
-                        itemId,
-                        player.currentPosition.times(10000),
-                        !player.isPlaying,
-                        currentPlaybackTrackReport(itemId),
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                }
+            val itemId = player.currentMediaItem?.mediaId?.toUuidOrNull() ?: return@launch
+            val position = player.currentPosition
+            if (position < 0 || player.playbackState != Player.STATE_READY) return@launch
+            savedStateHandle["position"] = position
+            savedStateHandle["positionItemId"] = itemId.toString()
+            try {
+                repository.postPlaybackProgress(
+                    itemId,
+                    position.times(10000),
+                    !player.isPlaying,
+                    currentPlaybackTrackReport(itemId),
+                )
+            } catch (e: Exception) {
+                Timber.e(e)
             }
         }
     }
@@ -454,12 +463,15 @@ constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
         savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
+        mediaTransitionJob?.cancel()
+        adjacentTrackRefreshJob?.cancel()
         chapterNavigationController.reset()
         val transitionedItemId = mediaItem?.mediaId?.toUuidOrNull()
         _uiState.update {
             it.copy(
                 currentSegment = null,
                 currentChapters = emptyList(),
+                currentTrickplay = null,
                 currentDetailsTarget = transitionedItemId?.let(playlistManager::getDetailsTarget),
                 playlistNavigation = playlistNavigationController.state(playlistNavigationTarget),
             )
@@ -472,7 +484,8 @@ constructor(
         val itemId = transitionedItemId ?: return
         initialTrackApplicationState.reset(itemId)
         beginPlaybackPass(itemId = itemId)
-        viewModelScope.launch {
+        playlistManager.setCurrentMediaItemIndex(itemId)
+        mediaTransitionJob = viewModelScope.launch {
             try {
                 items
                     .first { it.itemId.toString() == transitionedMediaId }
@@ -497,20 +510,20 @@ constructor(
                             )
                         }
 
-                        repository.postPlaybackStart(
-                            item.itemId,
-                            playlistManager.getPlaybackTrackReport(item.itemId),
-                        )
+                        try {
+                            repository.postPlaybackStart(
+                                item.itemId,
+                                playlistManager.getPlaybackTrackReport(item.itemId),
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e, "Failed to report playback start")
+                        }
 
                         if (segmentsSkipButton || segmentsAutoSkip) {
                             getSegments(item.itemId)
                         }
-
-                        if (appPreferences.getValue(appPreferences.playerTrickplay)) {
-                            getTrickplay(item)
-                        }
-
-                        playlistManager.setCurrentMediaItemIndex(item.itemId)
 
                         val previousItem = playlistManager.getPreviousPlayerItem()
                         if (previousItem != null) {
@@ -532,8 +545,12 @@ constructor(
 
                         updatePlaylistNavigationState()
 
-                        Timber.tag("PlayerItems").d(items.map { it.indexNumber }.toString())
+                        if (appPreferences.getValue(appPreferences.playerTrickplay)) {
+                            getTrickplay(item)
+                        }
                     }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e)
             }
@@ -998,6 +1015,8 @@ constructor(
         try {
             val segments = repository.getSegments(itemId)
             mediaSegmentPlayback.updateSegments(itemId = itemId, segments = segments)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             mediaSegmentPlayback.updateSegments(itemId = itemId, segments = emptyList())
             Timber.e(e)
@@ -1045,7 +1064,7 @@ constructor(
             stopReport.itemId,
             stopReport.positionTicks,
             stopReport.playedPercentage,
-            currentPlaybackTrackReport(stopReport.itemId),
+            stopReport.trackReport,
         )
     }
 
@@ -1073,42 +1092,43 @@ constructor(
         val trickplayInfo = item.trickplayInfo ?: return
         Timber.d("Trickplay Resolution: ${trickplayInfo.width}")
 
-        withContext(Dispatchers.Default) {
-            val maxIndex =
-                ceil(
-                        trickplayInfo.thumbnailCount
-                            .toDouble()
-                            .div(trickplayInfo.tileWidth * trickplayInfo.tileHeight),
-                    )
-                    .toInt()
-            val bitmaps = mutableListOf<Bitmap>()
+        val trickplay =
+            withContext(Dispatchers.Default) {
+                val tileCount =
+                    ceil(
+                            trickplayInfo.thumbnailCount
+                                .toDouble()
+                                .div(trickplayInfo.tileWidth * trickplayInfo.tileHeight),
+                        )
+                        .toInt()
+                val bitmaps = mutableListOf<Bitmap>()
 
-            for (i in 0..maxIndex) {
-                repository.getTrickplayData(item.itemId, trickplayInfo.width, i)?.let { byteArray ->
-                    val fullBitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
-                    for (offsetY in
-                        0..<trickplayInfo.height * trickplayInfo.tileHeight step
-                            trickplayInfo.height) {
-                        for (offsetX in
-                            0..<trickplayInfo.width * trickplayInfo.tileWidth step
-                                trickplayInfo.width) {
-                            val bitmap =
-                                Bitmap.createBitmap(
-                                    fullBitmap,
-                                    offsetX,
-                                    offsetY,
-                                    trickplayInfo.width,
-                                    trickplayInfo.height,
-                                )
-                            bitmaps.add(bitmap)
+                for (i in 0 until tileCount) {
+                    repository.getTrickplayData(item.itemId, trickplayInfo.width, i)?.let {
+                        byteArray ->
+                        val fullBitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
+                        for (offsetY in
+                            0..<trickplayInfo.height * trickplayInfo.tileHeight step
+                                trickplayInfo.height) {
+                            for (offsetX in
+                                0..<trickplayInfo.width * trickplayInfo.tileWidth step
+                                    trickplayInfo.width) {
+                                val bitmap =
+                                    Bitmap.createBitmap(
+                                        fullBitmap,
+                                        offsetX,
+                                        offsetY,
+                                        trickplayInfo.width,
+                                        trickplayInfo.height,
+                                    )
+                                bitmaps.add(bitmap)
+                            }
                         }
                     }
                 }
+                Trickplay(trickplayInfo.interval, bitmaps)
             }
-            _uiState.update {
-                it.copy(currentTrickplay = Trickplay(trickplayInfo.interval, bitmaps))
-            }
-        }
+        _uiState.update { it.copy(currentTrickplay = trickplay) }
     }
 
     fun skipSegment(segment: FindroidSegment) {

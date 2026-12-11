@@ -96,6 +96,15 @@ fun PlayerScreen(
     val currentView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(5_000L)
+                viewModel.updatePlaybackProgress()
+            }
+        }
+    }
+
     LaunchedEffect(lifecycleOwner, viewModel, navigateBack) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.eventsChannelFlow.collect { event ->

@@ -1,17 +1,21 @@
 package dev.jdtech.jellyfin.player.local.domain
 
+import dev.jdtech.jellyfin.models.PlaybackTrackReport
 import java.util.UUID
 
 internal data class PlaybackStopReport(
     val itemId: UUID,
     val positionTicks: Long,
     val playedPercentage: Int,
+    val trackReport: PlaybackTrackReport? = null,
 )
 
 internal data class TerminalPlaybackCompletion(val stopReport: PlaybackStopReport?)
 
 /** Keeps natural playback completion idempotent and preserves its stop report until release. */
-internal class PlaybackCompletionCoordinator {
+internal class PlaybackCompletionCoordinator(
+    private val currentTracks: (UUID) -> PlaybackTrackReport? = { null },
+) {
     private var terminalCompletionClaimed = false
     private var terminalStopReport: PlaybackStopReport? = null
     private var terminalStopReported = false
@@ -41,6 +45,7 @@ internal class PlaybackCompletionCoordinator {
                 itemId = it,
                 positionTicks = completedPositionMs * TICKS_PER_MILLISECOND,
                 playedPercentage = 100,
+                trackReport = currentTracks(it),
             )
         }
 
@@ -48,7 +53,7 @@ internal class PlaybackCompletionCoordinator {
     }
 
     fun confirmReported(report: PlaybackStopReport) {
-        if (report == terminalStopReport) terminalStopReported = true
+        if (report === terminalStopReport) terminalStopReported = true
     }
 
     fun releaseStopReport(
@@ -68,6 +73,7 @@ internal class PlaybackCompletionCoordinator {
             positionTicks = positionMs * TICKS_PER_MILLISECOND,
             playedPercentage =
                 ((positionMs * 100L) / durationMs).coerceIn(MIN_PERCENTAGE, MAX_PERCENTAGE).toInt(),
+            trackReport = currentTracks(itemId),
         )
     }
 
