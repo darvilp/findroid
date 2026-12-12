@@ -10,6 +10,7 @@ import dev.jdtech.jellyfin.settings.R
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationConfigStore
 import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationKind
+import dev.jdtech.jellyfin.settings.domain.models.PermissionDefinitions
 import dev.jdtech.jellyfin.settings.presentation.enums.DeviceType
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceAppLanguage
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceCategory
@@ -19,6 +20,7 @@ import dev.jdtech.jellyfin.settings.presentation.models.PreferenceIntInput
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceLongInput
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceMpvSynchronization
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceMultiSelect
+import dev.jdtech.jellyfin.settings.presentation.models.PreferencePermission
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSelect
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSwitch
 import javax.inject.Inject
@@ -46,6 +48,30 @@ constructor(
             scope = viewModelScope,
             readDefaults = mpvSynchronizationConfigStore::readDefaults,
             writeConfig = mpvSynchronizationConfigStore::write,
+        )
+    private val permissionPreferences =
+        PermissionDefinitions.all.map { permission ->
+            PreferencePermission(permission = permission)
+        }
+
+    private val permissionsPreferenceGroup =
+        PreferenceGroup(
+            preferences =
+                listOf(
+                    PreferenceCategory(
+                        nameStringResource = R.string.settings_category_permissions,
+                        iconDrawableId = R.drawable.ic_shield_check,
+                        onClick = {
+                            viewModelScope.launch {
+                                eventsChannel.send(
+                                    SettingsEvent.NavigateToSettings(listOf(it.nameStringResource)),
+                                )
+                            }
+                        },
+                        nestedPreferenceGroups =
+                            listOf(PreferenceGroup(preferences = permissionPreferences)),
+                    ),
+                ),
         )
 
     private val topLevelPreferences =
@@ -77,7 +103,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -136,7 +162,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -227,7 +253,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -294,7 +320,7 @@ constructor(
                                                         viewModelScope.launch {
                                                             eventsChannel.send(
                                                                 SettingsEvent.NavigateToSettings(
-                                                                    intArrayOf(
+                                                                    listOf(
                                                                         R.string
                                                                             .settings_category_player,
                                                                         it.nameStringResource,
@@ -715,7 +741,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -758,7 +784,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -805,7 +831,7 @@ constructor(
                                 viewModelScope.launch {
                                     eventsChannel.send(
                                         SettingsEvent.NavigateToSettings(
-                                            intArrayOf(it.nameStringResource),
+                                            listOf(it.nameStringResource),
                                         ),
                                     )
                                 }
@@ -839,23 +865,32 @@ constructor(
                         ),
                     ),
             ),
-            PreferenceGroup(
-                preferences =
-                    listOf(
-                        PreferenceCategory(
-                            nameStringResource = R.string.about,
-                            iconDrawableId = R.drawable.ic_info,
-                            onClick = {
-                                viewModelScope.launch {
-                                    eventsChannel.send(SettingsEvent.NavigateToAbout)
-                                }
-                            },
+        ) +
+            // Show the Permissions category only if at least one permission applies on this Android
+            // version.
+            (if (permissionPreferences.any { Build.VERSION.SDK_INT >= it.minSdk }) {
+                listOf(permissionsPreferenceGroup)
+            } else {
+                emptyList()
+            }) +
+            listOf(
+                PreferenceGroup(
+                    preferences =
+                        listOf(
+                            PreferenceCategory(
+                                nameStringResource = R.string.about,
+                                iconDrawableId = R.drawable.ic_info,
+                                onClick = {
+                                    viewModelScope.launch {
+                                        eventsChannel.send(SettingsEvent.NavigateToAbout)
+                                    }
+                                },
+                            ),
                         ),
-                    ),
-            ),
-        )
+                ),
+            )
 
-    fun loadPreferences(indexes: IntArray = intArrayOf(), deviceType: DeviceType) {
+    fun loadPreferences(indexes: List<Int> = emptyList(), deviceType: DeviceType) {
         var preferences = topLevelPreferences
 
         // Show preferences based on the name of the parent
@@ -905,6 +940,11 @@ constructor(
                             preferences =
                                 preferenceGroup.preferences
                                     .filter { it.supportedDeviceTypes.contains(deviceType) }
+                                    .filter { preference ->
+                                        preference.minSdk?.let { sdk ->
+                                            Build.VERSION.SDK_INT >= sdk
+                                        } ?: true
+                                    }
                                     .map { preference ->
                                         when (preference) {
                                             is PreferenceSwitch -> {

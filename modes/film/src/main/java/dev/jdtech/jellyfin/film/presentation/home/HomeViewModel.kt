@@ -18,6 +18,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -44,13 +46,13 @@ internal constructor(
     val state = _state.asStateFlow()
 
     fun loadData() {
-        refreshHomeAtomically()
+        refreshHome()
     }
 
     fun onAction(action: HomeAction) {
         when (action) {
             is HomeAction.MarkAsPlayed -> {
-                refreshHomeAtomically { dataSource.markAsPlayed(action.itemId) }
+                refreshHome { dataSource.markAsPlayed(action.itemId) }
             }
             is HomeAction.OnRetryClick -> {
                 loadData()
@@ -59,30 +61,39 @@ internal constructor(
         }
     }
 
-    private fun refreshHomeAtomically(beforeLoad: (suspend () -> Unit)? = null) {
+    private val refreshMutex = Mutex()
+
+    private fun refreshHome(beforeLoad: (suspend () -> Unit)? = null) {
         (homeScope ?: viewModelScope).launch {
-            val retainedState = _state.value.copy(isLoading = false, error = null)
-            _state.emit(_state.value.copy(isLoading = true, error = null))
-            try {
-                beforeLoad?.invoke()
-                val refreshedState =
-                    HomeState(
-                        server = dataSource.loadServer() ?: retainedState.server,
-                        suggestionsSection = dataSource.loadSuggestions(),
-                        resumeSection = dataSource.loadResumeItems(),
-                        nextUpSection = dataSource.loadNextUpItems(),
-                        views = dataSource.loadViews(),
-                        isLoading = true,
-                    )
-                _state.emit(refreshedState)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e)
-                _state.emit(retainedState.copy(isLoading = true, error = e))
-            } finally {
-                _state.emit(_state.value.copy(isLoading = false))
+            refreshMutex.withLock {
+                _state.value = _state.value.copy(isLoading = true, error = null)
+                try {
+                    beforeLoad?.invoke()
+                    loadSection { it.copy(server = dataSource.loadServer() ?: it.server) }
+                    loadSection { it.copy(suggestionsSection = dataSource.loadSuggestions()) }
+                    loadSection { it.copy(resumeSection = dataSource.loadResumeItems()) }
+                    loadSection { it.copy(nextUpSection = dataSource.loadNextUpItems()) }
+                    loadSection { it.copy(views = dataSource.loadViews()) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e)
+                    _state.value = _state.value.copy(error = e)
+                } finally {
+                    _state.value = _state.value.copy(isLoading = false)
+                }
             }
+        }
+    }
+
+    private suspend fun loadSection(load: suspend (HomeState) -> HomeState) {
+        try {
+            _state.value = load(_state.value)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e)
+            _state.value = _state.value.copy(error = _state.value.error ?: e)
         }
     }
 }
@@ -121,7 +132,7 @@ internal class RepositoryHomeDataSource(
 
     override suspend fun loadServer(): Server? =
         withContext(Dispatchers.Default) {
-            appPreferences.getValue(appPreferences.currentServer)?.let(database::get)
+            appPreferences.getValue(appPreferences.currentServer)?.let { database.getServer(it) }
         }
 
     override suspend fun loadSuggestions(): HomeItem.Suggestions? =

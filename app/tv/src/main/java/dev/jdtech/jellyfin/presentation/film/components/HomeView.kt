@@ -45,6 +45,7 @@ fun HomeView(
                 ItemCard(
                     item = item,
                     direction = Direction.VERTICAL,
+                    showSeriesName = true,
                     onClick = { onAction(HomeAction.OnItemClick(it)) },
                     surfaceModifier =
                         if (index == 0 && fallbackFocusRequester != null) {

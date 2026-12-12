@@ -10,11 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 @HiltViewModel
-class SettingsFileEditViewModel
-@Inject
-constructor(
-    private val application: Application,
-) : ViewModel() {
+class SettingsFileEditViewModel @Inject constructor(private val application: Application) :
+    ViewModel() {
     private val _state = MutableStateFlow(SettingsFileEditState())
     val state = _state.asStateFlow()
 
