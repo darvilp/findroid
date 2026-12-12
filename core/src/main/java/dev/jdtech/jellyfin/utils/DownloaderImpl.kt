@@ -66,7 +66,7 @@ class DownloaderImpl(
                 } else {
                     null
                 }
-            val storageLocation = context.getExternalFilesDirs(null)[storageIndex]
+            val storageLocation = context.getExternalFilesDirs(null).getOrNull(storageIndex)
             if (
                 storageLocation == null ||
                     Environment.getExternalStorageState(storageLocation) !=
@@ -138,7 +138,7 @@ class DownloaderImpl(
             database.insertSource(sourceDto.copy(downloadId = downloadId))
             database.insertUserData(item.toFindroidUserDataDto(jellyfinRepository.getUserId()))
 
-            downloadExternalMediaStreams(item, source, storageIndex)
+            downloadExternalMediaStreams(item, source, storageLocation)
 
             segments.forEach { database.insertSegment(it.toFindroidSegmentsDto(item.id)) }
 
@@ -254,9 +254,8 @@ class DownloaderImpl(
     private suspend fun downloadExternalMediaStreams(
         item: FindroidItem,
         source: FindroidSource,
-        storageIndex: Int = 0,
+        storageLocation: File,
     ) {
-        val storageLocation = context.getExternalFilesDirs(null)[storageIndex]
         for (mediaStream in source.mediaStreams.filter { it.isExternal }) {
             val id = UUID.randomUUID()
             val streamPath =

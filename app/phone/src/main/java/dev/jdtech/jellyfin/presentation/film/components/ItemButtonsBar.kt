@@ -2,7 +2,6 @@ package dev.jdtech.jellyfin.presentation.film.components
 
 import android.app.DownloadManager
 import android.os.Environment
-import android.os.StatFs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -75,7 +74,7 @@ fun ItemButtonsBar(
     var deleteDownloadDialogOpen by remember { mutableStateOf(false) }
 
     var selectedStorageIndex by remember { mutableIntStateOf(0) }
-    var storageLocations = remember { context.getExternalFilesDirs(null) }
+    var storageLocations by remember { mutableStateOf(emptyList<IndexedValue<java.io.File>>()) }
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         Column(
@@ -169,11 +168,21 @@ fun ItemButtonsBar(
                     } else if (item.canDownload) {
                         FilledTonalIconButton(
                             onClick = {
-                                storageLocations = context.getExternalFilesDirs(null)
+                                storageLocations =
+                                    context.getExternalFilesDirs(null).mapIndexedNotNull {
+                                        index,
+                                        dir ->
+                                        dir?.takeIf {
+                                                Environment.getExternalStorageState(it) ==
+                                                    Environment.MEDIA_MOUNTED
+                                            }
+                                            ?.let { IndexedValue(index, it) }
+                                    }
                                 if (storageLocations.size > 1) {
                                     storageSelectionDialogOpen = true
                                 } else {
-                                    selectedStorageIndex = 0
+                                    selectedStorageIndex =
+                                        storageLocations.firstOrNull()?.index ?: 0
                                     onDownloadClick(selectedStorageIndex)
                                 }
                             },
@@ -200,22 +209,17 @@ fun ItemButtonsBar(
             }
         }
         if (storageSelectionDialogOpen) {
-            val locations = remember {
-                storageLocations.map { dir ->
-                    val locationStringRes =
-                        if (Environment.isExternalStorageRemovable(dir)) CoreR.string.external
-                        else CoreR.string.internal
-                    val locationString = context.getString(locationStringRes)
-
-                    val stat = StatFs(dir.path)
-                    val availableMegaBytes = stat.availableBytes.div(1000000)
-                    context.getString(CoreR.string.storage_name, locationString, availableMegaBytes)
-                }
+            val locations = storageLocations.map { (_, dir) ->
+                val label =
+                    if (Environment.isExternalStorageRemovable(dir)) CoreR.string.external
+                    else CoreR.string.internal
+                val availableMegaBytes = remember(dir) { dir.usableSpace / 1_000_000 }
+                stringResource(CoreR.string.storage_name, stringResource(label), availableMegaBytes)
             }
             StorageSelectionDialog(
                 storageLocations = locations,
                 onSelect = { storageIndex ->
-                    selectedStorageIndex = storageIndex
+                    selectedStorageIndex = storageLocations[storageIndex].index
                     onDownloadClick(selectedStorageIndex)
                     storageSelectionDialogOpen = false
                 },
