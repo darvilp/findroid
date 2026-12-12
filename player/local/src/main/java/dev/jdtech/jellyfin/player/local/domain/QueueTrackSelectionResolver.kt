@@ -1,8 +1,10 @@
 package dev.jdtech.jellyfin.player.local.domain
 
 import dev.jdtech.jellyfin.models.FindroidMediaStream
+import kotlinx.serialization.Serializable
 import org.jellyfin.sdk.model.api.MediaStreamType
 
+@Serializable
 data class QueueTrackFingerprint(
     val type: MediaStreamType,
     val language: String?,

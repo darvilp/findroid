@@ -268,6 +268,26 @@ constructor(
                                                     options = R.array.player_backends,
                                                     optionValues = R.array.player_backends,
                                                 ),
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.pref_automatic_player_fallback,
+                                                    descriptionStringRes =
+                                                        R.string
+                                                            .pref_automatic_player_fallback_description,
+                                                    backendPreference =
+                                                        appPreferences.automaticPlayerFallback,
+                                                    supportedDeviceTypes = listOf(DeviceType.TV),
+                                                ),
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.pref_remember_series_tracks,
+                                                    descriptionStringRes =
+                                                        R.string
+                                                            .pref_remember_series_tracks_description,
+                                                    backendPreference =
+                                                        appPreferences.rememberSeriesTracks,
+                                                    supportedDeviceTypes = listOf(DeviceType.TV),
+                                                ),
                                                 PreferenceCategory(
                                                     nameStringResource = R.string.mpv_options,
                                                     onClick = {

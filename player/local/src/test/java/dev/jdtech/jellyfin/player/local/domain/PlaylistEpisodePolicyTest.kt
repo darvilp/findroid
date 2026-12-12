@@ -1,14 +1,19 @@
 package dev.jdtech.jellyfin.player.local.domain
 
+import androidx.media3.common.C
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidImages
+import dev.jdtech.jellyfin.models.FindroidMediaStream
 import dev.jdtech.jellyfin.models.FindroidSource
 import dev.jdtech.jellyfin.models.FindroidSourceType
+import dev.jdtech.jellyfin.models.InitialTrackSelection
+import dev.jdtech.jellyfin.player.core.domain.models.Track
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import java.lang.reflect.Proxy
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaStreamType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -56,9 +61,93 @@ class PlaylistEpisodePolicyTest {
         assertEquals(third.id, playlist.getNextPlayerItem()?.itemId)
     }
 
+    @Test
+    fun explicitRuntimeChoicesCarryToTheQueueAndANewSession() = runTest {
+        val first = episode(UUID.randomUUID())
+        val next = episode(UUID.randomUUID())
+        val repository =
+            episodeRepository(
+                first,
+                listOf(first, next),
+                streams = { id ->
+                    listOf(
+                        FindroidMediaStream(
+                            "Japanese",
+                            "Japanese",
+                            "jpn",
+                            MediaStreamType.AUDIO,
+                            "aac",
+                            false,
+                            null,
+                            "stereo",
+                            null,
+                            null,
+                            null,
+                            null,
+                            index = if (id == next.id) 6 else 2,
+                        ),
+                    )
+                },
+            )
+        val prefs = testTrackPreferences()
+        val profile = UUID.randomUUID()
+        val preferenceFor = { id: UUID -> SeriesTrackPreference(prefs, "server", profile, id) }
+        val playlist = PlaylistManager(repository)
+        val initial =
+            playlist.getInitialItem(
+                first.id,
+                BaseItemKind.EPISODE,
+                seriesPreferenceFor = preferenceFor,
+            )
+        assertNull(initial?.initialAudioStreamIndex)
+        val audio =
+            Track(C.TRACK_TYPE_AUDIO, 1, 0, "Japanese", "ja", "aac", true, true, rawLanguage = "ja")
+        playlist.rememberRuntimeTrackSelection(
+            first.id,
+            C.TRACK_TYPE_AUDIO,
+            audio,
+            listOf(audio),
+            userSelected = false,
+        )
+        assertNull(preferenceFor(first.seriesId).read().audio)
+        playlist.rememberRuntimeTrackSelection(
+            first.id,
+            C.TRACK_TYPE_AUDIO,
+            audio,
+            listOf(audio),
+            userSelected = true,
+        )
+        playlist.rememberRuntimeTrackSelection(
+            first.id,
+            C.TRACK_TYPE_TEXT,
+            null,
+            emptyList(),
+            userSelected = true,
+        )
+        val adjacent = playlist.getNextPlayerItem()
+        assertEquals(6, adjacent?.initialAudioStreamIndex)
+        assertEquals(InitialTrackSelection.SUBTITLE_OFF, adjacent?.initialSubtitleStreamIndex)
+        val openingReport = playlist.getPlaybackTrackReport(next.id)
+        assertEquals(6, openingReport?.audioStreamIndex)
+        assertEquals(InitialTrackSelection.SUBTITLE_OFF, openingReport?.subtitleStreamIndex)
+        val reopened =
+            PlaylistManager(repository)
+                .getInitialItem(
+                    first.id,
+                    BaseItemKind.EPISODE,
+                    seriesPreferenceFor = preferenceFor,
+                )
+        assertEquals(2, reopened?.initialAudioStreamIndex)
+        assertEquals(InitialTrackSelection.SUBTITLE_OFF, reopened?.initialSubtitleStreamIndex)
+        val disabled = PlaylistManager(repository).getInitialItem(first.id, BaseItemKind.EPISODE)
+        assertNull(disabled?.initialAudioStreamIndex)
+        assertNull(disabled?.initialSubtitleStreamIndex)
+    }
+
     private fun episodeRepository(
         selected: FindroidEpisode,
         season: List<FindroidEpisode>,
+        streams: (UUID) -> List<FindroidMediaStream> = { emptyList() },
         onSources: (UUID) -> Unit = {},
     ) =
         Proxy.newProxyInstance(
@@ -77,7 +166,7 @@ class PlaylistEpisodePolicyTest {
                             FindroidSourceType.REMOTE,
                             "file",
                             1L,
-                            emptyList(),
+                            streams(args[0] as UUID),
                         ),
                     )
                 }

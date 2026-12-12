@@ -26,6 +26,8 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
 
     // Player
     val playerBackend = Preference("pref_player_backend", "exoplayer")
+    val rememberSeriesTracks = Preference("pref_remember_series_tracks", true)
+    val automaticPlayerFallback = Preference("pref_automatic_player_fallback", true)
     val playerBrightness = Preference("pref_player_brightness", -1.0f)
 
     // Player - mpv
