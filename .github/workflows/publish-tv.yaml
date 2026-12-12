@@ -17,7 +17,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: 17
@@ -53,17 +53,17 @@ jobs:
         with:
           name: findroid-tv-release-assets
           path: |
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-armeabi-v7a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-arm64-v8a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-x86.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-x86_64.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-universal.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-armeabi-v7a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-arm64-v8a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86_64.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-universal.apk
             ${{ runner.temp }}/findroid-tv-assets/SHA256SUMS
             ${{ runner.temp }}/findroid-tv-assets/CERTIFICATE_SHA256
           if-no-files-found: error
 
   release:
-    name: Create draft TV prerelease
+    name: Create draft TV release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-24.04
@@ -105,16 +105,16 @@ jobs:
           scripts/release/verify-findroid-tv-release-notes.sh \
             "$notes" "$assets/CERTIFICATE_SHA256"
 
-      - name: Create draft prerelease
+      - name: Create draft release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           draft: true
-          prerelease: true
+          prerelease: false
           body_path: docs/releases/${{ github.ref_name }}.md
           files: |
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-armeabi-v7a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-arm64-v8a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-x86.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-x86_64.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.1.0-atv.4-universal.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-armeabi-v7a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-arm64-v8a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86_64.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-universal.apk
             ${{ runner.temp }}/findroid-tv-assets/SHA256SUMS

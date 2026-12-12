@@ -65,7 +65,7 @@ expected_split_apks=(
     fail "default APK outputs were '${split_apks[*]}'"
 
 debug_badging=$("$aapt2" dump badging "$apk_output_dir/tv-libre-arm64-v8a-debug.apk")
-assert_contains "$debug_badging" "package: name='dev.jdtech.jellyfin.debug' versionCode='33' versionName='1.1.0'" \
+assert_contains "$debug_badging" "package: name='dev.jdtech.jellyfin.debug' versionCode='35' versionName='1.2.1'" \
     "debug APK identity or version is wrong"
 assert_contains "$debug_badging" "application-label:'Findroid Debug'" "debug APK label is wrong"
 
@@ -86,8 +86,8 @@ release_values=app/tv/build/generated/res/resValues/libre/release/values/gradleR
 
 bundle_metadata=$(<"$bundle_manifest")
 assert_contains "$bundle_metadata" 'package="dev.jdtech.jellyfin.atv"' "release bundle application ID is wrong"
-assert_contains "$bundle_metadata" 'android:versionCode="33004"' "release bundle version code is wrong"
-assert_contains "$bundle_metadata" 'android:versionName="1.1.0-atv.4"' "release bundle version name is wrong"
+assert_contains "$bundle_metadata" 'android:versionCode="35005"' "release bundle version code is wrong"
+assert_contains "$bundle_metadata" 'android:versionName="1.2.1-atv.5"' "release bundle version name is wrong"
 
 release_resources=$(<"$release_values")
 assert_contains "$release_resources" '>Findroid TV</string>' "release label is wrong"
