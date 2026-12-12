@@ -206,6 +206,7 @@ private fun EntryProviderScope<NavKey>.tvEntries(
                 },
             navigateToMovie = resumedAction { itemId -> navigate(MovieRoute(itemId.toString())) },
             navigateToShow = resumedAction { itemId -> navigate(ShowRoute(itemId.toString())) },
+            navigateToSeason = resumedAction { id -> navigate(SeasonRoute(id.toString())) },
             navigateToPlayer = resumedAction { itemId -> navigate(PlayerRoute.episode(itemId)) },
         )
     }

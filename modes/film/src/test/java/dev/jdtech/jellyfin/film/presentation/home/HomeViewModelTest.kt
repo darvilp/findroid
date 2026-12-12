@@ -13,6 +13,29 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
     @Test
+    fun `unavailable suggestions do not hide continue watching`() = runTest {
+        val failure = IllegalStateException("offline suggestions")
+        val viewModel =
+            HomeViewModel(
+                dataSource =
+                    object : TestHomeDataSource() {
+                        override suspend fun loadSuggestions(): Nothing = throw failure
+
+                        override suspend fun loadResumeItems() = dummyHomeSection
+
+                        override suspend fun markAsPlayed(itemId: UUID) = Unit
+                    },
+                homeScope = this,
+            )
+        viewModel.loadData()
+        runCurrent()
+        assertEquals(
+            HomeState(resumeSection = dummyHomeSection, error = failure),
+            viewModel.state.value,
+        )
+    }
+
+    @Test
     fun `marking a home item played refreshes home after the mutation`() = runTest {
         val itemId = UUID.fromString("7d6f28be-2ffc-42a1-80d7-f354dbbbdb5c")
         val events = mutableListOf<String>()

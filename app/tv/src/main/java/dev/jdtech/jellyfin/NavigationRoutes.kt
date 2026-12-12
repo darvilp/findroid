@@ -2,10 +2,10 @@ package dev.jdtech.jellyfin
 
 import androidx.navigation3.runtime.NavKey
 import dev.jdtech.jellyfin.models.CollectionType
-import kotlinx.serialization.Serializable
 import dev.jdtech.jellyfin.models.InitialTrackSelection
-import org.jellyfin.sdk.model.api.BaseItemKind
 import java.util.UUID
+import kotlinx.serialization.Serializable
+import org.jellyfin.sdk.model.api.BaseItemKind
 
 @Serializable data object WelcomeRoute : NavKey
 
@@ -35,7 +35,9 @@ data class LibraryRoute(
 @Serializable data class SeasonRoute(val seasonId: String) : NavKey
 
 @Serializable
-data class PlayerRoute private constructor(
+@ConsistentCopyVisibility
+data class PlayerRoute
+private constructor(
     val itemId: String,
     val itemKind: String,
     val startFromBeginning: Boolean = false,
