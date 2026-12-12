@@ -122,7 +122,14 @@ internal class GitHubUpdater(private val context: Context) {
                 val pm = context.packageManager
                 val flags = PackageManager.GET_SIGNING_CERTIFICATES
                 val installed = pm.getPackageInfo(context.packageName, flags).identity()
-                val archive = requireNotNull(pm.getPackageArchiveInfo(file.path, flags)).identity()
+                // Android 9 only collects APK certificates when GET_SIGNATURES is also set.
+                // Always compare the current signers reported by SigningInfo.
+                val archiveFlags =
+                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P)
+                        flags or PackageManager.GET_SIGNATURES
+                    else flags
+                val archive =
+                    requireNotNull(pm.getPackageArchiveInfo(file.path, archiveFlags)).identity()
                 require(validUpgrade(installed, archive, release.name))
                 file
             } catch (e: Exception) {
