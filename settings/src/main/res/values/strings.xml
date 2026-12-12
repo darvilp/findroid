@@ -110,4 +110,8 @@
     <string name="advanced">Advanced</string>
     <string name="discard_changes_dialog_title">Discard changes?</string>
     <string name="discard_changes_dialog_text">You have unsaved changes.</string>
+    <string name="pref_automatic_player_fallback">Automatic player fallback</string>
+    <string name="pref_automatic_player_fallback_description">Try the other player once if playback fails. Your default player stays the same.</string>
+    <string name="pref_remember_series_tracks">Remember tracks by series</string>
+    <string name="pref_remember_series_tracks_description">Save audio and subtitle choices for each series and profile on this TV. Choose Use default on the series screen to clear a choice.</string>
 </resources>

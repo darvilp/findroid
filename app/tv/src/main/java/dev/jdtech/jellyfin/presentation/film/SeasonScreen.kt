@@ -61,16 +61,14 @@ fun SeasonScreen(
 
     LaunchedEffect(seasonId) { viewModel.loadSeason(seasonId = seasonId) }
     val referenceEpisode = state.playbackStart?.episode
-    LaunchedEffect(referenceEpisode?.id) {
-        referenceEpisode?.id?.let(trackSelectionViewModel::load)
-    }
+    LaunchedEffect(referenceEpisode?.id) { referenceEpisode?.let(trackSelectionViewModel::load) }
 
     SeasonScreenLayout(
         state = state,
         trackSelectionState = trackSelectionState,
         onSelectAudio = trackSelectionViewModel::selectAudio,
         onSelectSubtitle = trackSelectionViewModel::selectSubtitle,
-        onRetryTracks = { referenceEpisode?.id?.let(trackSelectionViewModel::load) },
+        onRetryTracks = { referenceEpisode?.let(trackSelectionViewModel::load) },
         onAction = { action ->
             seasonPlaybackRoute(
                     state = state,

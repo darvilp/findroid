@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.jdtech.mpv.MPVLib
@@ -162,10 +163,46 @@ class MPVPlayerReplacementTest {
         awaitReady("item-3")
     }
 
+    @Test
+    fun missingFileNotifiesErrorAndAValidRetryReachesReady() {
+        val reportedError = java.util.concurrent.atomic.AtomicReference<PlaybackException>()
+        onMain {
+            player.addListener(
+                object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        reportedError.set(error)
+                    }
+                },
+            )
+            val item =
+                MediaItem.Builder()
+                    .setMediaId("missing")
+                    .setUri(Uri.fromFile(File(fixtureDirectory, "absent.mkv")))
+                    .build()
+            player.setMediaItems(mutableListOf(item), 0, 0L)
+            player.prepare()
+            player.play()
+        }
+        val deadline = SystemClock.elapsedRealtime() + 10000L
+        while (reportedError.get() == null && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50L)
+        }
+        assertTrue("Missing MPV failure", reportedError.get() != null)
+        onMain {
+            assertEquals(Player.STATE_IDLE, player.playbackState)
+            assertEquals(reportedError.get(), player.playerError)
+            player.setMediaItems(mutableListOf(media[0]), 0, 0L)
+            player.prepare()
+            player.play()
+        }
+        awaitReady("item-0")
+        onMain { assertEquals(null, player.playerError) }
+    }
+
     private fun startAt(index: Int) {
         onMain {
             // Production initializes only the requested item, then adds adjacent episodes.
-            player.setMediaItems(mutableListOf(media[index]), 0, 0L)
+            player.setMediaItems(listOf(media[index]), 0, 0L)
             player.prepare()
             player.play()
         }

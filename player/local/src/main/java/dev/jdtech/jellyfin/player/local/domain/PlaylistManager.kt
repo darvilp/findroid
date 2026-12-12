@@ -32,8 +32,8 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
     private var items: List<FindroidItem> = emptyList()
     private val playerItems: MutableList<PlayerItem> = mutableListOf()
     private val mediaStreamsByItem: MutableMap<UUID, List<FindroidMediaStream>> = mutableMapOf()
-    private var queueAudioFingerprint: QueueTrackFingerprint? = null
-    private var queueSubtitleMemory: QueueSubtitleMemory? = null
+    private var seriesPreference: SeriesTrackPreference? = null
+    private var queueTracks = SeriesTracks()
     private var queueTrackSelectionVersion: Long = 0
     private var currentItemIndex: Int = 0
 
@@ -43,12 +43,13 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         mediaSourceIndex: Int? = null,
         startFromBeginning: Boolean = false,
         initialTrackSelection: InitialTrackSelection? = null,
+        seriesPreferenceFor: ((UUID) -> SeriesTrackPreference?)? = null,
     ): PlayerItem? {
         Timber.d("Retrieving initial player item")
         playerItems.clear()
         mediaStreamsByItem.clear()
-        queueAudioFingerprint = null
-        queueSubtitleMemory = null
+        seriesPreference = null
+        queueTracks = SeriesTracks()
         queueTrackSelectionVersion = 0
 
         val initialItem =
@@ -137,6 +138,10 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         }
 
         currentItemIndex = items.indexOfFirst { it.id == initialItem.id }
+        if (initialItem is FindroidEpisode) {
+            seriesPreference = seriesPreferenceFor?.invoke(initialItem.seriesId)
+            queueTracks = seriesPreference?.read() ?: SeriesTracks()
+        }
 
         val playbackPosition =
             if (!startFromBeginning) initialItem.playbackPositionTicks.div(10000) else 0
@@ -196,7 +201,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         val audioIndex =
             audioTracks.firstOrNull(Track::selected)?.let {
                 RuntimeTrackResolver.resolveSourceStream(it, streams, audioTracks)?.index
-            } ?: item.defaultAudioStreamIndex
+            } ?: item.initialAudioStreamIndex ?: item.defaultAudioStreamIndex
         val selectedSubtitleIndex =
             subtitleTracks.firstOrNull(Track::selected)?.let {
                 RuntimeTrackResolver.resolveSourceStream(it, streams, subtitleTracks)?.index
@@ -205,7 +210,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             when {
                 selectedSubtitleIndex != null -> selectedSubtitleIndex
                 subtitleTracks.isNotEmpty() -> InitialTrackSelection.SUBTITLE_OFF
-                else -> item.defaultSubtitleStreamIndex
+                else -> item.initialSubtitleStreamIndex ?: item.defaultSubtitleStreamIndex
             }
         return PlaybackTrackReport(item.mediaSourceId, audioIndex, subtitleIndex)
     }
@@ -234,47 +239,32 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         trackType: Int,
         selectedTrack: Track?,
         runtimeTracks: List<Track>,
+        userSelected: Boolean,
     ) {
-        if (trackType == C.TRACK_TYPE_TEXT && selectedTrack == null) {
-            queueSubtitleMemory = QueueSubtitleMemory.Off
-            queueTrackSelectionVersion++
-            return
-        }
-        if (trackType == C.TRACK_TYPE_AUDIO && selectedTrack == null) {
-            queueAudioFingerprint = null
-            queueTrackSelectionVersion++
-            return
-        }
-        selectedTrack ?: return
-        val streams = getMediaStreams(itemId)
-        val stream = RuntimeTrackResolver.resolveSourceStream(selectedTrack, streams, runtimeTracks)
-        if (stream == null) {
+        val type =
             when (trackType) {
-                C.TRACK_TYPE_AUDIO -> queueAudioFingerprint = null
-                C.TRACK_TYPE_TEXT -> queueSubtitleMemory = null
+                C.TRACK_TYPE_AUDIO -> MediaStreamType.AUDIO
+                C.TRACK_TYPE_TEXT -> MediaStreamType.SUBTITLE
+                else -> return
             }
-            queueTrackSelectionVersion++
-            Timber.d(
-                "Unable to remember runtime track item=%s source=%s type=%s group=%s track=%s",
-                itemId,
-                playerItems.firstOrNull { it.itemId == itemId }?.mediaSourceId,
-                trackType,
-                selectedTrack.groupIndex,
-                selectedTrack.trackIndex,
-            )
-            return
+        val streams = getMediaStreams(itemId)
+        val stream = selectedTrack?.let {
+            RuntimeTrackResolver.resolveSourceStream(it, streams, runtimeTracks)
         }
-        val fingerprint = QueueTrackFingerprint.fromStream(stream, streams) ?: return
-        when (trackType) {
-            C.TRACK_TYPE_AUDIO -> {
-                queueAudioFingerprint = fingerprint
-                queueTrackSelectionVersion++
-            }
-            C.TRACK_TYPE_TEXT -> {
-                queueSubtitleMemory = QueueSubtitleMemory.Selected(fingerprint)
-                queueTrackSelectionVersion++
-            }
-        }
+        val fingerprint = stream?.let { QueueTrackFingerprint.fromStream(it, streams) }
+        val off = type == MediaStreamType.SUBTITLE && selectedTrack == null
+        queueTracks =
+            if (type == MediaStreamType.AUDIO) queueTracks.copy(audio = fingerprint)
+            else queueTracks.copy(subtitle = fingerprint, subtitlesOff = off)
+        queueTrackSelectionVersion++
+        // Automatically restored tracks (including a fallback player's defaults) are
+        // queue state only. A failed mapping also leaves the saved choice intact.
+        if (!userSelected || (selectedTrack != null && fingerprint == null)) return
+        seriesPreference?.select(
+            type,
+            if (off) InitialTrackSelection.SUBTITLE_OFF else stream?.index,
+            streams,
+        )
     }
 
     private suspend fun FindroidItem.toPlayerItem(
@@ -286,9 +276,18 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         val selectionVersion = queueTrackSelectionVersion
 
         val queueSelection =
-            if (requestedTrackSelection == null && hasQueueTrackMemory()) {
-                val discoverySources = repository.getMediaSources(id, includePath = false)
-                resolveQueueSelection(id, discoverySources)
+            if (requestedTrackSelection == null && queueTracks != SeriesTracks()) {
+                try {
+                    val sources = repository.getMediaSources(id, includePath = false)
+                    sources
+                        .firstOrNull { it.type == FindroidSourceType.REMOTE }
+                        ?.let(queueTracks::resolve)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Unable to match tracks, using playback defaults")
+                    null
+                }
             } else {
                 null
             }
@@ -388,60 +387,11 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         )
     }
 
-    private fun hasQueueTrackMemory(): Boolean =
-        queueAudioFingerprint != null || queueSubtitleMemory != null
-
-    private fun resolveQueueSelection(
-        itemId: UUID,
-        sources: List<dev.jdtech.jellyfin.models.FindroidSource>,
-    ): InitialTrackSelection? {
-        val source = sources.firstOrNull { it.type == FindroidSourceType.REMOTE } ?: return null
-        val audioIndex = queueAudioFingerprint?.let {
-            QueueTrackSelectionResolver.resolve(it, source.mediaStreams).also { resolvedIndex ->
-                if (resolvedIndex == null) {
-                    Timber.d(
-                        "No queue audio match item=%s source=%s",
-                        itemId,
-                        source.id,
-                    )
-                }
-            }
-        }
-        val subtitleIndex =
-            when (val memory = queueSubtitleMemory) {
-                QueueSubtitleMemory.Off -> InitialTrackSelection.SUBTITLE_OFF
-                is QueueSubtitleMemory.Selected ->
-                    QueueTrackSelectionResolver.resolve(memory.fingerprint, source.mediaStreams)
-                        .also { resolvedIndex ->
-                            if (resolvedIndex == null) {
-                                Timber.d(
-                                    "No queue subtitle match item=%s source=%s",
-                                    itemId,
-                                    source.id,
-                                )
-                            }
-                        }
-                null -> null
-            }
-        if (audioIndex == null && subtitleIndex == null) return null
-        return InitialTrackSelection(
-            mediaSourceId = source.id,
-            audioStreamIndex = audioIndex,
-            subtitleStreamIndex = subtitleIndex,
-        )
-    }
-
     private fun List<FindroidChapter>.toPlayerChapters(): List<PlayerChapter> {
         return this.map { chapter ->
             PlayerChapter(startPosition = chapter.startPosition, name = chapter.name)
         }
     }
-}
-
-private sealed interface QueueSubtitleMemory {
-    data object Off : QueueSubtitleMemory
-
-    data class Selected(val fingerprint: QueueTrackFingerprint) : QueueSubtitleMemory
 }
 
 internal fun availablePlaylistEpisodes(

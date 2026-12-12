@@ -89,16 +89,14 @@ fun ShowScreen(
 
     LaunchedEffect(showId) { viewModel.loadShow(showId) }
     val referenceEpisode = state.playbackStart?.episode
-    LaunchedEffect(referenceEpisode?.id) {
-        referenceEpisode?.id?.let(trackSelectionViewModel::load)
-    }
+    LaunchedEffect(referenceEpisode?.id) { referenceEpisode?.let(trackSelectionViewModel::load) }
 
     ShowScreenLayout(
         state = state,
         trackSelectionState = trackSelectionState,
         onSelectAudio = trackSelectionViewModel::selectAudio,
         onSelectSubtitle = trackSelectionViewModel::selectSubtitle,
-        onRetryTracks = { referenceEpisode?.id?.let(trackSelectionViewModel::load) },
+        onRetryTracks = { referenceEpisode?.let(trackSelectionViewModel::load) },
         onAction = { action ->
             showPlaybackRoute(
                     state = state,

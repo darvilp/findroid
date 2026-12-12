@@ -11,6 +11,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
@@ -42,17 +43,20 @@ import dev.jdtech.jellyfin.player.local.domain.MediaSegmentPlaybackDecision
 import dev.jdtech.jellyfin.player.local.domain.MediaSegmentPlaybackPreferences
 import dev.jdtech.jellyfin.player.local.domain.PlaybackCompletionCoordinator
 import dev.jdtech.jellyfin.player.local.domain.PlaybackDetailsTarget
+import dev.jdtech.jellyfin.player.local.domain.PlaybackRequest
 import dev.jdtech.jellyfin.player.local.domain.PlaybackRestartController
 import dev.jdtech.jellyfin.player.local.domain.PlaybackRestartTarget
 import dev.jdtech.jellyfin.player.local.domain.PlaybackStopReport
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationController
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationSaveCoordinator
 import dev.jdtech.jellyfin.player.local.domain.PlaybackSynchronizationSaveOutcome
+import dev.jdtech.jellyfin.player.local.domain.PlayerFallback
 import dev.jdtech.jellyfin.player.local.domain.PlaylistManager
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationController
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationState
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationTarget
+import dev.jdtech.jellyfin.player.local.domain.SeriesTrackStore
 import dev.jdtech.jellyfin.player.local.domain.toTrackOptions
 import dev.jdtech.jellyfin.player.local.mpv.MPVPlayer
 import dev.jdtech.jellyfin.player.local.mpv.MpvSynchronization
@@ -76,8 +80,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.jellyfin.sdk.model.api.BaseItemKind
 import timber.log.Timber
 
@@ -91,12 +97,15 @@ constructor(
     private val appPreferences: AppPreferences,
     private val mpvSynchronizationConfigStore: MpvSynchronizationConfigStore,
     private val savedStateHandle: SavedStateHandle,
+    private val seriesTrackStore: SeriesTrackStore,
 ) : ViewModel(), Player.Listener {
-    val player: Player
+    var player: Player
+        private set
 
     private val _uiState =
         MutableStateFlow(
             UiState(
+                playerBackend = appPreferences.getValue(appPreferences.playerBackend),
                 currentItemTitle = "",
                 currentDetailsTarget = null,
                 currentSegment = null,
@@ -116,6 +125,8 @@ constructor(
     val eventsChannelFlow = eventsChannel.receiveAsFlow()
 
     data class UiState(
+        val playerBackend: String,
+        val playbackFailed: Boolean = false,
         val currentItemTitle: String,
         val currentDetailsTarget: PlaybackDetailsTarget?,
         val currentSegment: FindroidSegment?,
@@ -139,10 +150,13 @@ constructor(
 
     private var items: MutableList<PlayerItem> = mutableListOf()
 
-    private val trackSelector = DefaultTrackSelector(application)
     var playWhenReady = true
-    private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
-    private var playbackPosition: Long = savedStateHandle["position"] ?: 0
+    private var tvPlayback = false
+    private val fallback = PlayerFallback()
+    private var playbackRequest: PlaybackRequest? = null
+    private var failedRequest: PlaybackRequest? = null
+    private var playbackLoadJob: Job? = null
+    private var acceptPlayerErrors = false
     private val mediaSegmentPlayback = MediaSegmentPlayback()
     // Snapshot tracks on the player thread. The delayed stop can run after player.release().
     private val playbackCompletionCoordinator =
@@ -162,7 +176,9 @@ constructor(
             },
             onOutcome = ::onSynchronizationSaveOutcome,
         )
-    private lateinit var mpvSynchronization: MpvSynchronization
+    private val mpvSynchronization
+        get() = player as MpvSynchronization
+
     private val onMpvFileLoaded = { synchronizeMpvFile() }
     private var adjacentTrackRefreshJob: Job? = null
     private var mediaTransitionJob: Job? = null
@@ -202,6 +218,11 @@ constructor(
                 else -> null
             }
 
+        player = createPlayer(_uiState.value.playerBackend)
+    }
+
+    private fun createPlayer(playerBackend: String): Player {
+        val trackSelector = DefaultTrackSelector(application)
         val audioAttributes =
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -220,8 +241,7 @@ constructor(
                 ),
         )
 
-        val playerBackend = appPreferences.getValue(appPreferences.playerBackend)
-        player =
+        val created =
             when (playerBackend) {
                 "exoplayer" -> {
                     val renderersFactory =
@@ -260,10 +280,9 @@ constructor(
 
                 else -> throw RuntimeException("$playerBackend is not a valid player backend")
             }
-        (player as? MpvSynchronization)?.let {
-            mpvSynchronization = it
-            it.addFileLoadedListener(onMpvFileLoaded)
-        }
+        if (created !is ExoPlayer) trackSelector.release()
+        (created as? MpvSynchronization)?.addFileLoadedListener(onMpvFileLoaded)
+        return created
     }
 
     private val playlistNavigationTarget =
@@ -294,60 +313,202 @@ constructor(
         itemKind: String,
         startFromBeginning: Boolean,
         initialTrackSelection: InitialTrackSelection? = null,
+        tvPlayback: Boolean = false,
     ) {
+        if (tvPlayback && playbackRequest != null) return
+        this.tvPlayback = tvPlayback
+        fallback.reset()
         player.addListener(this)
         updateTrackOptions(player.currentTracks)
+        loadPlayback(
+            PlaybackRequest(
+                itemId,
+                BaseItemKind.fromName(itemKind),
+                startFromBeginning,
+                initialTrackSelection,
+            ),
+        )
+    }
 
-        viewModelScope.launch {
-            val startItem =
-                try {
-                    playlistManager.getInitialItem(
-                        itemId = itemId,
-                        itemKind = BaseItemKind.fromName(itemKind),
-                        mediaSourceIndex = null,
-                        startFromBeginning = startFromBeginning,
-                        initialTrackSelection = initialTrackSelection,
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                    Toast.makeText(application, e.localizedMessage, Toast.LENGTH_LONG).show()
-                    null
-                }
+    fun retryPlayback() {
+        val request = failedRequest ?: return
+        acceptPlayerErrors = false
+        fallback.reset()
+        player.stop()
+        loadPlayback(request)
+    }
 
-            if (startItem == null) {
-                Timber.e("No start item, stopping player initialization")
-                return@launch
-            }
+    private fun loadPlayback(request: PlaybackRequest) {
+        playbackLoadJob?.cancel()
+        playbackRequest = request
+        failedRequest = null
+        _uiState.update { it.copy(playbackFailed = false, fileLoaded = false) }
 
-            items = listOfNotNull(startItem).toMutableList()
-            currentMediaItemIndex = items.indexOf(startItem)
-
-            val mediaItems = mutableListOf<MediaItem>()
+        playbackLoadJob = viewModelScope.launch {
             try {
-                for (item in items) {
-                    mediaItems.add(item.toMediaItem())
+                val item =
+                    playlistManager.getInitialItem(
+                        itemId = request.itemId,
+                        itemKind = request.kind,
+                        startFromBeginning = request.startFromBeginning,
+                        initialTrackSelection = request.trackSelection,
+                        seriesPreferenceFor = if (tvPlayback) seriesTrackStore::forSeries else null,
+                    ) ?: throw IllegalStateException("No playable media source")
+                if (!isActive) return@launch
+                val media = item.toMediaItem()
+                val startPosition =
+                    request.positionMs
+                        ?: if (request.startFromBeginning) 0L
+                        else savedPosition(item.itemId) ?: item.playbackPosition
+
+                playbackRequest =
+                    request.forRetry(
+                        item.itemId,
+                        item.kind(),
+                        startPosition,
+                        item.initialSelection(),
+                    )
+                items = mutableListOf(item)
+                beginPlaybackPass(item.itemId)
+                acceptPlayerErrors = true
+                player.setMediaItems(listOf(media), 0, startPosition)
+                player.prepare()
+                if (failedRequest == null) player.play()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Timber.e(error, "Could not initialize playback")
+                if (!isActive) return@launch
+                showPlaybackFailure(request)
+                if (!tvPlayback) {
+                    Toast.makeText(application, R.string.playback_error, Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
-                Timber.e(e)
             }
-
-            val startPosition =
-                if (
-                    playbackPosition == 0L ||
-                        savedStateHandle.get<String>("positionItemId") !=
-                            startItem.itemId.toString()
-                ) {
-                    items.getOrNull(currentMediaItemIndex)?.playbackPosition ?: C.TIME_UNSET
-                } else {
-                    playbackPosition
-                }
-
-            beginPlaybackPass(itemId = startItem.itemId)
-            player.setMediaItems(mediaItems, 0, startPosition)
-            player.prepare()
-            player.play()
         }
     }
+
+    private fun PlayerItem.kind() =
+        if (playlistManager.getDetailsTarget(itemId) is PlaybackDetailsTarget.Season)
+            BaseItemKind.EPISODE
+        else BaseItemKind.MOVIE
+
+    private fun PlayerItem.initialSelection() =
+        mediaSourceId
+            .takeIf { it.isNotBlank() }
+            ?.let { InitialTrackSelection(it, initialAudioStreamIndex, initialSubtitleStreamIndex) }
+
+    override fun onPlayerError(error: PlaybackException) {
+        if (!acceptPlayerErrors || !tvPlayback) return
+        val request = playbackRequest ?: return
+        acceptPlayerErrors = false
+        Timber.e(error, "Playback failed in %s", _uiState.value.playerBackend)
+        mediaTransitionJob?.cancel()
+        adjacentTrackRefreshJob?.cancel()
+        val currentId = player.currentMediaItem?.mediaId?.toUuidOrNull()
+        val item = items.firstOrNull { it.itemId == currentId }
+        val retry =
+            if (item == null) request
+            else {
+                val state = _uiState.value
+                val selection =
+                    if (
+                        state.fileLoaded &&
+                            (state.audioTracks.isNotEmpty() || state.subtitleTracks.isNotEmpty())
+                    ) {
+                        playlistManager
+                            .getPlaybackTrackReport(
+                                item.itemId,
+                                state.audioTracks,
+                                state.subtitleTracks,
+                            )
+                            ?.takeIf { it.mediaSourceId.isNotBlank() }
+                            ?.let {
+                                InitialTrackSelection(
+                                    it.mediaSourceId,
+                                    it.audioStreamIndex,
+                                    it.subtitleStreamIndex,
+                                )
+                            }
+                    } else null
+                val position =
+                    player.currentPosition.takeIf { it > 0L || (it == 0L && state.fileLoaded) }
+                        ?: request.positionMs?.takeIf { request.itemId == item.itemId }
+                        ?: savedPosition(item.itemId)
+                request.forRetry(
+                    item.itemId,
+                    item.kind(),
+                    position,
+                    selection ?: item.initialSelection(),
+                )
+            }
+        val alternate =
+            if (appPreferences.getValue(appPreferences.automaticPlayerFallback)) {
+                fallback.nextBackend(retry.itemId, _uiState.value.playerBackend, error.errorCode)
+            } else null
+        if (alternate == null) {
+            showPlaybackFailure(retry)
+            return
+        }
+
+        // Finish the outgoing Media3 callback before releasing its player.
+        val failedPlayer = player
+        viewModelScope.launch {
+            yield()
+            if (
+                player !== failedPlayer ||
+                    player.currentMediaItem?.mediaId?.toUuidOrNull() != currentId
+            )
+                return@launch
+            val replacement =
+                try {
+                    createPlayer(alternate)
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to initialize fallback player")
+                    showPlaybackFailure(retry)
+                    return@launch
+                } catch (e: LinkageError) {
+                    Timber.e(e, "Fallback player unavailable")
+                    showPlaybackFailure(retry)
+                    return@launch
+                }
+            detachPlayer()
+            player = replacement
+            player.addListener(this@PlayerViewModel)
+            _uiState.update {
+                it.copy(
+                    playerBackend = alternate,
+                    synchronization = null,
+                    audioTracks = emptyList(),
+                    subtitleTracks = emptyList(),
+                )
+            }
+            Toast.makeText(
+                    application,
+                    application.getString(
+                        R.string.trying_player,
+                        if (alternate == "mpv") "MPV" else "ExoPlayer",
+                    ),
+                    Toast.LENGTH_SHORT,
+                )
+                .show()
+            loadPlayback(retry)
+        }
+    }
+
+    private fun showPlaybackFailure(request: PlaybackRequest) {
+        acceptPlayerErrors = false
+        mediaTransitionJob?.cancel()
+        adjacentTrackRefreshJob?.cancel()
+        failedRequest = request
+        _uiState.update {
+            it.copy(playbackFailed = true, fileLoaded = false, currentSegment = null)
+        }
+    }
+
+    private fun savedPosition(itemId: UUID): Long? =
+        savedStateHandle.get<Long>("position")?.takeIf {
+            savedStateHandle.get<String>("positionItemId") == itemId.toString()
+        }
 
     private fun PlayerItem.toMediaItem(): MediaItem {
         val streamUrl = mediaSourceUri
@@ -396,10 +557,12 @@ constructor(
 
         _uiState.update { it.copy(currentTrickplay = null) }
         playWhenReady = false
-        playbackPosition = 0L
-        currentMediaItemIndex = 0
+        detachPlayer()
+    }
+
+    private fun detachPlayer() {
         player.removeListener(this)
-        if (::mpvSynchronization.isInitialized) {
+        if (player is MpvSynchronization) {
             mpvSynchronization.removeFileLoadedListener(onMpvFileLoaded)
         }
         player.release()
@@ -461,8 +624,8 @@ constructor(
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (_uiState.value.playbackFailed) return
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
-        savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
         mediaTransitionJob?.cancel()
         adjacentTrackRefreshJob?.cancel()
         chapterNavigationController.reset()
@@ -477,7 +640,7 @@ constructor(
             )
         }
         val transitionedMediaId = mediaItem?.mediaId ?: return
-        if (::mpvSynchronization.isInitialized) {
+        if (player is MpvSynchronization) {
             playbackSynchronizationController.onMediaChanged(transitionedMediaId)
             updateSynchronizationUiState()
         }
@@ -625,6 +788,7 @@ constructor(
                 _uiState.update { it.copy(fileLoaded = true) }
             }
             ExoPlayer.STATE_ENDED -> {
+                if (!acceptPlayerErrors) return
                 stateString = "ExoPlayer.STATE_ENDED     -"
                 val completion =
                     playbackCompletionCoordinator.claimTerminalCompletion(
@@ -676,7 +840,11 @@ constructor(
                     .setTrackTypeDisabled(trackType, true)
                     .build()
             updateSelectedTrack(trackType, groupIndex = null, trackIndex = null)
-            rememberRuntimeTrackSelection(trackType = trackType, selectedTrack = null)
+            rememberRuntimeTrackSelection(
+                trackType = trackType,
+                selectedTrack = null,
+                userSelected = true,
+            )
             refreshAdjacentTrackSelections()
             return true
         }
@@ -704,7 +872,11 @@ constructor(
                 .setTrackTypeDisabled(trackType, false)
                 .build()
         updateSelectedTrack(trackType, groupIndex, trackIndex)
-        rememberRuntimeTrackSelection(trackType = trackType, selectedTrack = requestedTrack)
+        rememberRuntimeTrackSelection(
+            trackType = trackType,
+            selectedTrack = requestedTrack,
+            userSelected = true,
+        )
         refreshAdjacentTrackSelections()
         return true
     }
@@ -760,6 +932,7 @@ constructor(
                             rememberRuntimeTrackSelection(
                                 trackType = override.track.type,
                                 selectedTrack = override.track,
+                                userSelected = false,
                             )
                             refreshAdjacentTrackSelections()
                         }
@@ -771,6 +944,7 @@ constructor(
                         rememberRuntimeTrackSelection(
                             trackType = override.trackType,
                             selectedTrack = null,
+                            userSelected = false,
                         )
                         refreshAdjacentTrackSelections()
                     }
@@ -811,13 +985,18 @@ constructor(
                 .build()
     }
 
-    private fun rememberRuntimeTrackSelection(trackType: Int, selectedTrack: Track?) {
+    private fun rememberRuntimeTrackSelection(
+        trackType: Int,
+        selectedTrack: Track?,
+        userSelected: Boolean,
+    ) {
         val itemId = player.currentMediaItem?.mediaId?.toUuidOrNull() ?: return
         playlistManager.rememberRuntimeTrackSelection(
             itemId = itemId,
             trackType = trackType,
             selectedTrack = selectedTrack,
             runtimeTracks = currentTrackOptions(trackType),
+            userSelected = userSelected,
         )
     }
 
@@ -967,7 +1146,7 @@ constructor(
         )
 
     private fun hasInitializedSynchronization(): Boolean =
-        ::mpvSynchronization.isInitialized &&
+        player is MpvSynchronization &&
             player.currentMediaItem
                 ?.mediaId
                 ?.let(
@@ -975,7 +1154,7 @@ constructor(
                 ) == true
 
     private fun updateSynchronizationUiState() {
-        if (!::mpvSynchronization.isInitialized) return
+        if (player !is MpvSynchronization) return
         if (!hasInitializedSynchronization()) {
             _uiState.update { it.copy(synchronization = null) }
             return

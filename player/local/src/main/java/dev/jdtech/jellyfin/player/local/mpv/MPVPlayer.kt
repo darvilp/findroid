@@ -68,6 +68,7 @@ class MPVPlayer(
     private var audioFocusCallback: () -> Unit = {}
     private lateinit var audioFocusRequest: AudioFocusRequestCompat
     private val handler: Handler = Handler(context.mainLooper)
+    private val fileAttempt = MpvPlaybackAttempt()
 
     private constructor(
         builder: Builder,
@@ -312,6 +313,7 @@ class MPVPlayer(
 
     @Player.RepeatMode private val repeatMode: Int = REPEAT_MODE_OFF
     private var currentTracks: Tracks = Tracks.EMPTY
+    private var playbackError: PlaybackException? = null
     private var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
 
     // MPV Custom
@@ -348,7 +350,9 @@ class MPVPlayer(
     }
 
     override fun eventProperty(property: String, value: Boolean) {
+        val generation = fileAttempt.nativeGeneration
         handler.post {
+            if (!isNativePlaylistPrepared || !fileAttempt.accepts(generation)) return@post
             when (property) {
                 "eof-reached" -> {
                     if (value && isPlayerReady) {
@@ -411,33 +415,24 @@ class MPVPlayer(
                         )
                     }
                 }
-                "playlist-current-pos" -> {
-                    if (!isNativePlaylistPrepared) return@post
-                    // Native playlist edits can enqueue intermediate indices. By the time this
-                    // callback runs, our timeline already contains the completed edit.
-                    val observedIndex = mpvLib.getPropertyInt("playlist-current-pos") ?: return@post
-                    if (observedIndex !in internalMediaItems.indices) {
-                        return@post
-                    }
-                    pendingPlaylistInsertion?.let { insertion ->
-                        if (!insertion.acceptsPlaylistCurrentPosition(observedIndex)) {
-                            return@post
-                        }
-                        pendingPlaylistInsertion = null
-                    }
-                    currentMediaItemIndex = observedIndex
-                    val newMediaItem = currentMediaItem
-                    if (oldMediaItem?.mediaId != newMediaItem?.mediaId) {
-                        oldMediaItem = newMediaItem
-                        listeners.sendEvent(EVENT_MEDIA_ITEM_TRANSITION) { listener ->
-                            listener.onMediaItemTransition(
-                                newMediaItem,
-                                MEDIA_ITEM_TRANSITION_REASON_AUTO,
-                            )
-                        }
-                    }
-                }
+                "playlist-current-pos" -> updateCurrentItem()
             }
+        }
+    }
+
+    private fun updateCurrentItem() {
+        if (!isNativePlaylistPrepared || playbackError != null) return
+        // Native playlist edits can enqueue intermediate indices. Read the completed edit.
+        val index = mpvLib.getPropertyInt("playlist-current-pos") ?: return
+        if (index !in internalMediaItems.indices) return
+        if (pendingPlaylistInsertion?.acceptsPlaylistCurrentPosition(index) == false) return
+        pendingPlaylistInsertion = null
+        currentMediaItemIndex = index
+        val item = currentMediaItem
+        if (oldMediaItem?.mediaId == item?.mediaId) return
+        oldMediaItem = item
+        listeners.sendEvent(EVENT_MEDIA_ITEM_TRANSITION) {
+            it.onMediaItemTransition(item, MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -455,9 +450,18 @@ class MPVPlayer(
     }
 
     override fun event(eventId: Int) {
+        val generation =
+            if (eventId == MpvEvent.MPV_EVENT_START_FILE) {
+                fileAttempt.onNativeStart()
+            } else {
+                fileAttempt.nativeGeneration
+            }
         handler.post {
+            if (!isNativePlaylistPrepared || !fileAttempt.accepts(generation)) return@post
             when (eventId) {
                 MpvEvent.MPV_EVENT_START_FILE -> {
+                    // A fast failure can arrive before the playlist position notification.
+                    updateCurrentItem()
                     if (!isPlayerReady) {
                         for (command in initialCommands) {
                             mpvLib.command(command)
@@ -494,6 +498,25 @@ class MPVPlayer(
                 }
                 else -> Unit
             }
+        }
+    }
+
+    override fun eventEndFile(reason: Int, error: Int) {
+        val generation = fileAttempt.nativeGeneration
+        handler.post {
+            if (!isNativePlaylistPrepared || !fileAttempt.claimFailure(generation, reason))
+                return@post
+            val failure =
+                PlaybackException(
+                    "MPV playback failed (code $error)",
+                    null,
+                    PlaybackException.ERROR_CODE_UNSPECIFIED,
+                )
+            playbackError = failure
+            isPlayerReady = false
+            mpvLib.setPropertyBoolean("pause", true)
+            setPlayerStateAndNotifyIfChanged(playWhenReady = false, playbackState = STATE_IDLE)
+            listeners.sendEvent(EVENT_PLAYER_ERROR) { it.onPlayerError(failure) }
         }
     }
 
@@ -734,11 +757,10 @@ class MPVPlayer(
      *   the first [Timeline.Window]. If false, playback will start from the position defined by
      *   [.getCurrentWindowIndex] and [.getCurrentPosition].
      */
-    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
-        mpvLib.command(arrayOf("playlist-clear"))
-        mpvLib.command(arrayOf("playlist-remove", "current"))
-        internalMediaItems = mediaItems
-        isNativePlaylistPrepared = false
+    override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+        val index = if (resetPosition) 0 else currentMediaItemIndex
+        val position = if (resetPosition) 0L else currentPosition
+        setMediaItems(mediaItems, index, position)
     }
 
     /**
@@ -755,16 +777,23 @@ class MPVPlayer(
      *   `startWindowIndex` is not within the bounds of the list of media items.
      */
     override fun setMediaItems(
-        mediaItems: MutableList<MediaItem>,
+        mediaItems: List<MediaItem>,
         startWindowIndex: Int,
         startPositionMs: Long,
     ) {
+        val startIndex =
+            if (startWindowIndex == C.INDEX_UNSET) currentMediaItemIndex else startWindowIndex
+        val startPosition =
+            if (startWindowIndex == C.INDEX_UNSET) currentPosition else startPositionMs
+        isNativePlaylistPrepared = false
+        fileAttempt.requestFile()
         mpvLib.command(arrayOf("playlist-clear"))
         mpvLib.command(arrayOf("playlist-remove", "current"))
-        internalMediaItems = mediaItems
-        isNativePlaylistPrepared = false
-        initialIndex = startWindowIndex
-        initialSeekTo = startPositionMs
+        internalMediaItems = mediaItems.toMutableList()
+        oldMediaItem = null
+        currentMediaItemIndex = 0
+        initialIndex = startIndex
+        initialSeekTo = startPosition
     }
 
     /**
@@ -839,11 +868,17 @@ class MPVPlayer(
         if (isNativePlaylistPrepared) {
             currentMediaItemIndex = plan.currentIndex
             val retainedPlayWhenReady = playWhenReady
+            // Removing the active entry can synchronously start its successor.
+            if (plan.replacesCurrentItem) fileAttempt.requestFile()
             plan.commands.forEach { mpvLib.command(it.toTypedArray()) }
             if (plan.replacesCurrentItem) {
                 if (fromIndex < internalMediaItems.size) {
                     initialSeekTo = 0L
-                    prepareMediaItem(currentMediaItemIndex, retainedPlayWhenReady)
+                    prepareMediaItem(
+                        currentMediaItemIndex,
+                        retainedPlayWhenReady,
+                        attemptRequested = true,
+                    )
                 } else {
                     resetInternalState()
                     setPlayerStateAndNotifyIfChanged(
@@ -933,7 +968,9 @@ class MPVPlayer(
 
     /** Prepares the player. */
     override fun prepare() {
+        if (internalMediaItems.isEmpty()) return
         isNativePlaylistPrepared = true
+        prepareMediaItem(initialIndex, switchNativeEntry = false)
         internalMediaItems.forEachIndexed { index, mediaItem ->
             mpvLib.command(
                 arrayOf(
@@ -943,7 +980,9 @@ class MPVPlayer(
                 ),
             )
         }
-        prepareMediaItem(initialIndex)
+        if (currentMediaItemIndex != initialIndex) {
+            mpvLib.command(arrayOf("playlist-play-index", "$initialIndex"))
+        }
     }
 
     /**
@@ -977,9 +1016,7 @@ class MPVPlayer(
      * @return The error, or `null`.
      * @see Player.Listener.onPlayerError
      */
-    override fun getPlayerError(): PlaybackException? {
-        return null
-    }
+    override fun getPlayerError(): PlaybackException? = playbackError
 
     /**
      * Sets whether playback should proceed when [.getPlaybackState] == [.STATE_READY].
@@ -1121,8 +1158,12 @@ class MPVPlayer(
     private fun prepareMediaItem(
         index: Int,
         playWhenReady: Boolean = false,
+        switchNativeEntry: Boolean = true,
+        attemptRequested: Boolean = false,
     ) {
         internalMediaItems.getOrNull(index)?.let { mediaItem ->
+            if (!attemptRequested) fileAttempt.requestFile()
+            playbackError = null
             resetInternalState()
             currentPlayWhenReady = playWhenReady
             mediaItem.localConfiguration?.subtitleConfigurations?.forEach { subtitle ->
@@ -1137,7 +1178,7 @@ class MPVPlayer(
                 )
             }
             // Avoid restarting the active entry and adding its external subtitles twice.
-            if (currentMediaItemIndex != index) {
+            if (switchNativeEntry && currentMediaItemIndex != index) {
                 mpvLib.command(arrayOf("playlist-play-index", "$index"))
             }
             setPlayerStateAndNotifyIfChanged(playbackState = STATE_BUFFERING)
@@ -1189,6 +1230,8 @@ class MPVPlayer(
     }
 
     override fun stop() {
+        isNativePlaylistPrepared = false
+        fileAttempt.requestFile()
         mpvLib.command(arrayOf("stop", "keep-playlist"))
     }
 
@@ -1198,6 +1241,8 @@ class MPVPlayer(
      */
     override fun release() {
         isNativePlaylistPrepared = false
+        videoHolder?.removeCallback(surfaceHolder)
+        videoHolder = null
         fileLoadedListeners.clear()
         if (handleAudioFocus) {
             AudioManagerCompat.abandonAudioFocusRequest(audioManager, audioFocusRequest)
@@ -1205,6 +1250,8 @@ class MPVPlayer(
         resetInternalState()
         mpvLib.removeObserver(this)
         mpvLib.destroy()
+        handler.removeCallbacksAndMessages(null)
+        listeners.release()
     }
 
     override fun getCurrentTracks(): Tracks {
@@ -1432,7 +1479,9 @@ class MPVPlayer(
      * @param surfaceView The surface view.
      */
     override fun setVideoSurfaceView(surfaceView: SurfaceView?) {
-        surfaceView?.holder?.addCallback(surfaceHolder)
+        videoHolder?.removeCallback(surfaceHolder)
+        videoHolder = surfaceView?.holder
+        videoHolder?.addCallback(surfaceHolder)
     }
 
     /**
@@ -1442,7 +1491,10 @@ class MPVPlayer(
      * @param surfaceView The texture view to clear.
      */
     override fun clearVideoSurfaceView(surfaceView: SurfaceView?) {
-        surfaceView?.holder?.removeCallback(surfaceHolder)
+        if (surfaceView?.holder === videoHolder) {
+            videoHolder?.removeCallback(surfaceHolder)
+            videoHolder = null
+        }
     }
 
     /**
@@ -1603,6 +1655,7 @@ class MPVPlayer(
         }
     }
 
+    private var videoHolder: SurfaceHolder? = null
     private val surfaceHolder: SurfaceHolder.Callback =
         object : SurfaceHolder.Callback {
             /**

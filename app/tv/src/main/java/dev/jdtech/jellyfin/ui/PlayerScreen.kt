@@ -5,17 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -50,9 +52,12 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 import dev.jdtech.jellyfin.core.R
 import dev.jdtech.jellyfin.models.FindroidSegment
 import dev.jdtech.jellyfin.models.InitialTrackSelection
+import dev.jdtech.jellyfin.player.local.R as PlayerR
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationState
 import dev.jdtech.jellyfin.player.local.domain.PlaybackDetailsTarget
@@ -123,7 +128,7 @@ fun PlayerScreen(
 
     var lifecycle by remember { mutableStateOf(Lifecycle.Event.ON_CREATE) }
     var mediaSession by remember { mutableStateOf<MediaSession?>(null) }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, uiState.playerBackend) {
         val observer = LifecycleEventObserver { _, event ->
             lifecycle = event
             when (event) {
@@ -165,7 +170,9 @@ fun PlayerScreen(
                 currentPosition = viewModel.player.currentPosition
                 isPlaying = viewModel.player.isPlaying
                 playWhenReady = viewModel.player.playWhenReady
-                viewModel.isHardwareDecodingActive()?.let { hardwareDecodingActive = it }
+                hardwareDecodingActive =
+                    if (viewModel.uiState.value.fileLoaded) viewModel.isHardwareDecodingActive()
+                    else null
                 delay(300L)
             }
         }
@@ -188,6 +195,10 @@ fun PlayerScreen(
 
     var selectedTrackType by remember { mutableStateOf<Int?>(null) }
     var synchronizationKind by remember { mutableStateOf<MpvSynchronizationKind?>(null) }
+    LaunchedEffect(uiState.playerBackend) {
+        selectedTrackType = null
+        synchronizationKind = null
+    }
     var trackDialogReturnControl by remember { mutableStateOf<PlayerControl?>(null) }
     var dismissedSkipSegment by remember { mutableStateOf<FindroidSegment?>(null) }
     var skipButtonFocused by remember { mutableStateOf(false) }
@@ -365,37 +376,41 @@ fun PlayerScreen(
         Box(
             modifier = Modifier.fillMaxSize().focusRequester(rootFocusRequester).focusable(),
         ) {
-            AndroidView(
-                factory = { playerViewContext ->
-                    PlayerView(playerViewContext).also { playerView ->
-                        playerView.player = viewModel.player
-                        playerView.useController = false
-                        viewModel.initializePlayer(
-                            itemId = itemId,
-                            itemKind = itemKind,
-                            startFromBeginning = startFromBeginning,
-                            initialTrackSelection = initialTrackSelection,
-                        )
-                        playerView.setBackgroundColor(
-                            playerViewContext.resources.getColor(
-                                android.R.color.black,
-                                playerViewContext.theme,
-                            ),
-                        )
-                    }
-                },
-                update = { playerView ->
-                    when (lifecycle) {
-                        Lifecycle.Event.ON_PAUSE -> {
-                            playerView.onPause()
-                            playerView.player?.pause()
+            key(uiState.playerBackend) {
+                AndroidView(
+                    factory = { playerViewContext ->
+                        PlayerView(playerViewContext).also { playerView ->
+                            playerView.player = viewModel.player
+                            playerView.useController = false
+                            viewModel.initializePlayer(
+                                itemId = itemId,
+                                itemKind = itemKind,
+                                startFromBeginning = startFromBeginning,
+                                initialTrackSelection = initialTrackSelection,
+                                tvPlayback = true,
+                            )
+                            playerView.setBackgroundColor(
+                                playerViewContext.resources.getColor(
+                                    android.R.color.black,
+                                    playerViewContext.theme,
+                                ),
+                            )
                         }
-                        Lifecycle.Event.ON_RESUME -> playerView.onResume()
-                        else -> Unit
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    },
+                    onRelease = { it.player = null },
+                    update = { playerView ->
+                        when (lifecycle) {
+                            Lifecycle.Event.ON_PAUSE -> {
+                                playerView.onPause()
+                                playerView.player?.pause()
+                            }
+                            Lifecycle.Event.ON_RESUME -> playerView.onResume()
+                            else -> Unit
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             VideoPlayerOverlay(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 state = videoPlayerState,
@@ -489,6 +504,16 @@ fun PlayerScreen(
         }
     }
 
+    if (uiState.playbackFailed) {
+        LaunchedEffect(Unit) {
+            selectedTrackType = null
+            synchronizationKind = null
+            videoPlayerState.hideControls()
+        }
+        PlaybackErrorDialog(onRetry = viewModel::retryPlayback, onBack = navigateBack)
+        return
+    }
+
     selectedTrackType?.let { trackType ->
         val tracks =
             if (trackType == C.TRACK_TYPE_AUDIO) uiState.audioTracks else uiState.subtitleTracks
@@ -525,6 +550,33 @@ fun PlayerScreen(
                 onUseCurrentAsDefault = { viewModel.useCurrentSynchronizationAsDefault(it) },
                 onDismiss = closeSynchronizationDialog,
             )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackErrorDialog(onRetry: () -> Unit, onBack: () -> Unit) {
+    Dialog(onDismissRequest = onBack) {
+        val retryFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { retryFocus.requestFocus() }
+        Surface(shape = MaterialTheme.shapes.medium) {
+            Column(
+                modifier = Modifier.padding(MaterialTheme.spacings.large),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.default),
+            ) {
+                Text(
+                    stringResource(PlayerR.string.playback_error),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.default)) {
+                    Button(onClick = onRetry, modifier = Modifier.focusRequester(retryFocus)) {
+                        Text(stringResource(R.string.retry))
+                    }
+                    Button(onClick = onBack) {
+                        Text(stringResource(dev.jdtech.jellyfin.R.string.playback_back))
+                    }
+                }
+            }
         }
     }
 }

@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.models.FindroidEpisode
+import dev.jdtech.jellyfin.models.FindroidSource
 import dev.jdtech.jellyfin.models.InitialTrackSelection
 import dev.jdtech.jellyfin.models.PlaybackTrackChoices
 import dev.jdtech.jellyfin.models.playbackTrackChoices
+import dev.jdtech.jellyfin.player.local.domain.SeriesTrackPreference
+import dev.jdtech.jellyfin.player.local.domain.SeriesTrackStore
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import java.util.UUID
 import javax.inject.Inject
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jellyfin.sdk.model.api.MediaStreamType
 
 data class PreplayTrackSelectionState(
     val referenceItemId: UUID? = null,
@@ -87,13 +91,23 @@ internal fun FindroidEpisode.trackReferenceLabel(): String =
 @HiltViewModel
 class PreplayTrackSelectionViewModel
 @Inject
-constructor(private val repository: JellyfinRepository) : ViewModel() {
+constructor(private val repository: JellyfinRepository, private val trackStore: SeriesTrackStore) :
+    ViewModel() {
+    private var seriesPreference: SeriesTrackPreference? = null
+    private var source: FindroidSource? = null
     private val _state = MutableStateFlow(PreplayTrackSelectionState())
     val state = _state.asStateFlow()
     private var loadJob: Job? = null
 
-    fun load(referenceItemId: UUID) {
-        if (_state.value.referenceItemId == referenceItemId && _state.value.choices != null) return
+    fun load(episode: FindroidEpisode) = load(episode.id, episode.seriesId)
+
+    fun load(referenceItemId: UUID, seriesId: UUID? = null) {
+        seriesPreference = seriesId?.let(trackStore::forSeries)
+        if (_state.value.referenceItemId == referenceItemId && _state.value.choices != null) {
+            _state.update { it.withSavedTracks() }
+            return
+        }
+        source = null
         val previousState = _state.value
         _state.value =
             previousState.copy(
@@ -105,16 +119,15 @@ constructor(private val repository: JellyfinRepository) : ViewModel() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val choices =
-                    repository
-                        .getMediaSources(referenceItemId)
-                        .playbackTrackChoices(referenceItemId)
+                val sources = repository.getMediaSources(referenceItemId)
+                val choices = sources.playbackTrackChoices(referenceItemId)
                 if (_state.value.referenceItemId != referenceItemId) return@launch
+                source = sources.firstOrNull { it.id == choices?.mediaSourceId }
                 _state.update {
                     if (choices == null) {
                         it.copy(choices = null, loading = false, error = null)
                     } else {
-                        previousState.withChoices(choices)
+                        previousState.withChoices(choices).withSavedTracks()
                     }
                 }
             } catch (error: CancellationException) {
@@ -127,9 +140,21 @@ constructor(private val repository: JellyfinRepository) : ViewModel() {
         }
     }
 
+    private fun PreplayTrackSelectionState.withSavedTracks(): PreplayTrackSelectionState {
+        val preference = seriesPreference ?: return this
+        val selection = preference.selection(source ?: return this)
+        return copy(
+            selectedAudioStreamIndex = selection?.audioStreamIndex,
+            selectedSubtitleStreamIndex = selection?.subtitleStreamIndex,
+        )
+    }
+
     fun selectAudio(streamIndex: Int?) {
         val choices = _state.value.choices ?: return
         if (streamIndex != null && choices.audio.none { it.streamIndex == streamIndex }) return
+        source?.let {
+            seriesPreference?.select(MediaStreamType.AUDIO, streamIndex, it.mediaStreams)
+        }
         _state.update { it.copy(selectedAudioStreamIndex = streamIndex) }
     }
 
@@ -141,6 +166,9 @@ constructor(private val repository: JellyfinRepository) : ViewModel() {
                 choices.subtitles.none { it.streamIndex == streamIndex }
         ) {
             return
+        }
+        source?.let {
+            seriesPreference?.select(MediaStreamType.SUBTITLE, streamIndex, it.mediaStreams)
         }
         _state.update { it.copy(selectedSubtitleStreamIndex = streamIndex) }
     }
