@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_updates_version">Findroid TV %1$s</string>
+    <string name="tv_updates_check">Check for updates</string>
+    <string name="tv_updates_automatic">Check daily on startup</string>
+    <string name="tv_updates_checking">Checking GitHub for updates…</string>
+    <string name="tv_updates_current">You have the latest release.</string>
+    <string name="tv_updates_available">Findroid TV %1$s is available</string>
+    <string name="tv_updates_download">Download (%1$d MB)</string>
+    <string name="tv_updates_downloading">Downloading update · %1$d%%</string>
+    <string name="tv_updates_verify">Verifying update…</string>
+    <string name="tv_updates_ready">Update verified. Android will ask you to confirm installation.</string>
+    <string name="tv_updates_permission">Update verified. Allow Findroid TV to install apps, then return here and choose Install.</string>
+    <string name="tv_updates_permission_button">Open settings</string>
+    <string name="tv_updates_install">Install</string>
+    <string name="tv_updates_check_failed">Could not check GitHub for updates. Try again later.</string>
+    <string name="tv_updates_download_failed">The download failed or could not be verified. No update was installed.</string>
+    <string name="tv_updates_unavailable">This TV could not open the installer or its settings. You can still sideload the signed APK from GitHub.</string>
+    <string name="tv_updates_later">Later</string>
+    <string name="tv_updates_on">On</string>
+    <string name="tv_updates_off">Off</string>
+</resources>

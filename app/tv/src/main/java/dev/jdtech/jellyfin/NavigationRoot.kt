@@ -1,11 +1,13 @@
 package dev.jdtech.jellyfin
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
@@ -32,6 +34,9 @@ import dev.jdtech.jellyfin.setup.presentation.permission.PermissionViewModel
 import dev.jdtech.jellyfin.ui.MainScreen
 import dev.jdtech.jellyfin.ui.MovieScreen
 import dev.jdtech.jellyfin.ui.PlayerScreen
+import dev.jdtech.jellyfin.update.TV_PACKAGE
+import dev.jdtech.jellyfin.update.TvUpdateViewModel
+import dev.jdtech.jellyfin.update.UpdateDialog
 import java.util.UUID
 
 @Composable
@@ -92,6 +97,13 @@ fun NavigationRoot(
             onBackPressed = { permissionViewModel.onAction(PermissionAction.OnDismiss) },
         )
     } else {
+        val updates: TvUpdateViewModel? =
+            if (BuildConfig.APPLICATION_ID == TV_PACKAGE) viewModel<TvUpdateViewModel>() else null
+        val current = backStack.lastOrNull()
+        if (updates != null && (current == MainRoute || current == SettingsRoute)) {
+            if (current == MainRoute) LaunchedEffect(Unit) { updates.check(manual = false) }
+            UpdateDialog(updates)
+        }
         NavDisplay(
             backStack = backStack,
             onBack = { backStack.removeLastOrNull() },
@@ -100,6 +112,7 @@ fun NavigationRoot(
                 entryProvider {
                     tvEntries(
                         inMainMode = setupComplete,
+                        updates = updates,
                         navigate = navigate,
                         navigateToMain = navigateToMain,
                         navigateOrReuse = navigateOrReuse,
@@ -126,6 +139,7 @@ private class AppliedSetupMode(var setupComplete: Boolean)
 
 private fun EntryProviderScope<NavKey>.tvEntries(
     inMainMode: Boolean,
+    updates: TvUpdateViewModel?,
     navigate: (NavKey) -> Unit,
     navigateToMain: () -> Unit,
     navigateOrReuse: (NavKey) -> Unit,
@@ -266,6 +280,7 @@ private fun EntryProviderScope<NavKey>.tvEntries(
     }
     entry<SettingsRoute> {
         SettingsScreen(
+            updates = updates,
             navigateToUsers = dropUnlessResumed { navigate(UsersRoute) },
             navigateToServers = dropUnlessResumed { navigate(ServersRoute) },
             navigateToSubSettings =

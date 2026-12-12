@@ -34,12 +34,15 @@ import dev.jdtech.jellyfin.settings.presentation.settings.SettingsAction
 import dev.jdtech.jellyfin.settings.presentation.settings.SettingsEvent
 import dev.jdtech.jellyfin.settings.presentation.settings.SettingsState
 import dev.jdtech.jellyfin.settings.presentation.settings.SettingsViewModel
+import dev.jdtech.jellyfin.update.TvUpdateViewModel
+import dev.jdtech.jellyfin.update.UpdateSettings
 import dev.jdtech.jellyfin.utils.ObserveAsEvents
 import dev.jdtech.jellyfin.utils.restart
 import timber.log.Timber
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
+    updates: TvUpdateViewModel?,
     navigateToSubSettings: (indexes: List<Int>) -> Unit,
     navigateToServers: () -> Unit,
     navigateToUsers: () -> Unit,
@@ -85,6 +88,7 @@ fun SettingsScreen(
 
     SettingsScreenLayout(
         state = state,
+        updates = updates,
         onAction = { action ->
             when (action) {
                 is SettingsAction.OnUpdate -> {
@@ -98,7 +102,11 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsScreenLayout(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+private fun SettingsScreenLayout(
+    state: SettingsState,
+    updates: TvUpdateViewModel? = null,
+    onAction: (SettingsAction) -> Unit,
+) {
     val focusRequester = remember { FocusRequester() }
 
     LazyVerticalGrid(
@@ -120,6 +128,9 @@ private fun SettingsScreenLayout(state: SettingsState, onAction: (SettingsAction
         }
         items(state.preferenceGroups) { group ->
             SettingsGroupCard(group = group, onAction = onAction)
+        }
+        if (updates != null) {
+            item(span = { GridItemSpan(this.maxLineSpan) }) { UpdateSettings(updates) }
         }
     }
     LaunchedEffect(true) { focusRequester.requestFocus() }

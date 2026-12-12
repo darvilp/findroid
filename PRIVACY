@@ -1,3 +1,11 @@
+Findroid TV by darvilp
+
+Starting with v1.2.1-atv.5, signed TV builds check the public releases of darvilp/findroid on GitHub when you reach Home, up to once per day. You can disable automatic checks in Settings and use Check for updates at any time. Downloading an APK requires a separate confirmation.
+
+GitHub and its download servers receive normal network information, including your IP address. Update requests use a separate client and do not include your Jellyfin server address, credentials, profile or playback history. Findroid TV stores the automatic check preference, last check time and downloaded APK locally. Android handles installation.
+
+Upstream Findroid privacy policy
+
 This privacy policy pertains the Findroid app.
 
 Findroid does not collect or access any personal information. No identifying information or user data of any kind is made available to third-parties.

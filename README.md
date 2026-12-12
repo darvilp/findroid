@@ -2,9 +2,13 @@
 
 Findroid TV is an unofficial, experimental Android TV fork of [Findroid](https://github.com/jarnedemeulemeester/findroid). `darvilp` maintains this fork. The upstream Findroid project does not support or endorse it.
 
-Sideload prerelease APKs from [this fork's Releases page](https://github.com/darvilp/findroid/releases). Most current TVs use the `arm64-v8a` APK. Older or 32-bit TVs use `armeabi-v7a`. If you do not know the device ABI, use the larger universal APK. The `x86` and `x86_64` APKs target emulators.
+For a first install or an upgrade from a prerelease, sideload the signed APK from [this fork’s latest release](https://github.com/darvilp/findroid/releases/latest). Install over the existing app to keep your profile and preferences. Most current TVs use the `arm64-v8a` APK. Older or 32-bit TVs use `armeabi-v7a`. If you do not know the device ABI, use the larger universal APK. The `x86` and `x86_64` APKs target emulators.
 
-This fork is prerelease software. Expect bugs, and [report Android TV feedback](https://github.com/darvilp/findroid/issues/new?template=android-tv-feedback.yml).
+Starting with v1.2.1-atv.5, Findroid TV checks for stable updates from `darvilp/findroid` when you reach Home, at most once a day. In **Settings**, choose **Check for updates** or turn off **Check daily on startup**. Downloads require your approval. The app checks the APK digest, package, version and signer before handing it to Android for installation. If prompted, allow Findroid TV as an installation source, return to Findroid TV, and select **Install**. TVs that restrict installation can still use the sideload method.
+
+Update checks contact GitHub, which receives network information such as your IP address. Findroid TV sends no Jellyfin account details, credentials or watch history to GitHub.
+
+[Report Android TV feedback](https://github.com/darvilp/findroid/issues/new?template=android-tv-feedback.yml).
 
 ---
 
