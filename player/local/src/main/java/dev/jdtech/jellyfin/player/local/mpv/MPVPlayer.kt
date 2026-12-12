@@ -34,9 +34,9 @@ import androidx.media3.common.util.Clock
 import androidx.media3.common.util.ListenerSet
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.Util
+import dev.jdtech.jellyfin.player.local.BuildConfig
 import dev.jdtech.jellyfin.settings.domain.DEFAULT_MPV_AUDIO_OUTPUT
 import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationKind
-import dev.jdtech.jellyfin.player.local.BuildConfig
 import dev.jdtech.mpv.MPVLib
 import dev.jdtech.mpv.MPVLib.MpvEvent
 import dev.jdtech.mpv.MPVLib.MpvFormat
@@ -60,7 +60,11 @@ private constructor(
     videoOutput: String,
     audioOutput: String,
     private val hwDec: String,
-) : BasePlayer(), MPVLib.EventObserver, AudioManager.OnAudioFocusChangeListener, MpvSynchronization {
+) :
+    BasePlayer(),
+    MPVLib.EventObserver,
+    AudioManager.OnAudioFocusChangeListener,
+    MpvSynchronization {
     private val mpvLib: MPVLib
 
     /** Runs every libmpv call after init on a thread of its own, in order. */
@@ -376,6 +380,7 @@ private constructor(
     // Internal state.
     private var internalMediaItems = mutableListOf<MediaItem>()
     private var isNativePlaylistPrepared = false
+    private var awaitingFirstFile = false
 
     @Player.State private var playbackState: Int = STATE_IDLE
     private var currentPlayWhenReady: Boolean = false
@@ -425,7 +430,8 @@ private constructor(
     override fun eventProperty(property: String, value: Boolean) {
         val generation = fileAttempt.nativeGeneration
         handler.post {
-            if (released || !isNativePlaylistPrepared || !fileAttempt.accepts(generation)) return@post
+            if (released || !isNativePlaylistPrepared || !fileAttempt.accepts(generation))
+                return@post
             when (property) {
                 "eof-reached" -> {
                     if (value && isPlayerReady) {
@@ -491,7 +497,7 @@ private constructor(
     }
 
     private fun updateCurrentItem() {
-        if (!isNativePlaylistPrepared || playbackError != null) return
+        if (!isNativePlaylistPrepared || awaitingFirstFile || playbackError != null) return
         // Native playlist edits can enqueue intermediate indices. Read the completed edit.
         val index = mpv.getPropertyInt("playlist-current-pos") ?: return
         if (index !in internalMediaItems.indices) return
@@ -528,9 +534,19 @@ private constructor(
                 fileAttempt.nativeGeneration
             }
         handler.post {
-            if (released || !isNativePlaylistPrepared || !fileAttempt.accepts(generation)) return@post
+            if (released || !isNativePlaylistPrepared || !fileAttempt.accepts(generation))
+                return@post
             when (eventId) {
                 MpvEvent.MPV_EVENT_START_FILE -> {
+                    if (awaitingFirstFile) {
+                        // Native startup can reset the selected index. Until START_FILE only the
+                        // requested file exists in mpv, so no other file can receive its resume
+                        // seek.
+                        awaitingFirstFile = false
+                        internalMediaItems.forEachIndexed { index, item ->
+                            if (index != currentMediaItemIndex) insertNativeItem(item, index)
+                        }
+                    }
                     // A fast failure can arrive before the playlist position notification.
                     updateCurrentItem()
                     if (!isPlayerReady) {
@@ -575,7 +591,11 @@ private constructor(
     override fun eventEndFile(reason: Int, error: Int) {
         val generation = fileAttempt.nativeGeneration
         handler.post {
-            if (released || !isNativePlaylistPrepared || !fileAttempt.claimFailure(generation, reason))
+            if (
+                released ||
+                    !isNativePlaylistPrepared ||
+                    !fileAttempt.claimFailure(generation, reason)
+            )
                 return@post
             val failure =
                 PlaybackException(
@@ -851,14 +871,15 @@ private constructor(
         val startPosition =
             if (startWindowIndex == C.INDEX_UNSET) currentPosition else startPositionMs
         isNativePlaylistPrepared = false
+        awaitingFirstFile = false
         fileAttempt.requestFile()
         mpv.command(arrayOf("playlist-clear"))
         mpv.command(arrayOf("playlist-remove", "current"))
         internalMediaItems = mediaItems.toMutableList()
         oldMediaItem = null
-        currentMediaItemIndex = 0
-        initialIndex = startIndex
-        initialSeekTo = startPosition
+        initialIndex = startIndex.takeIf { it in internalMediaItems.indices } ?: 0
+        currentMediaItemIndex = initialIndex
+        initialSeekTo = startPosition.coerceAtLeast(0L)
     }
 
     /**
@@ -878,19 +899,22 @@ private constructor(
             )
         internalMediaItems.addAll(insertion.insertionIndex, mediaItems)
         currentMediaItemIndex = insertion.currentMediaItemIndex
+        if (!isNativePlaylistPrepared || awaitingFirstFile) {
+            initialIndex = currentMediaItemIndex
+            return
+        }
         if (insertion.awaitedPlaylistCurrentPosition != null) {
             pendingPlaylistInsertion = insertion
         }
         mediaItems.zip(insertion.commandIndices).forEach { (mediaItem, commandIndex) ->
-            mpv.command(
-                arrayOf(
-                    "loadfile",
-                    "${mediaItem.localConfiguration?.uri}",
-                    "insert-at",
-                    commandIndex.toString(),
-                ),
-            )
+            insertNativeItem(mediaItem, commandIndex)
         }
+    }
+
+    private fun insertNativeItem(item: MediaItem, index: Int) {
+        mpv.command(
+            arrayOf("loadfile", "${item.localConfiguration?.uri}", "insert-at", index.toString()),
+        )
     }
 
     /**
@@ -930,8 +954,8 @@ private constructor(
         internalMediaItems.subList(fromIndex, plan.toIndex).clear()
         internalMediaItems.addAll(fromIndex, replacements)
         pendingPlaylistInsertion = null
-        if (isNativePlaylistPrepared) {
-            currentMediaItemIndex = plan.currentIndex
+        currentMediaItemIndex = plan.currentIndex
+        if (isNativePlaylistPrepared && !awaitingFirstFile) {
             val retainedPlayWhenReady = playWhenReady
             // Removing the active entry can synchronously start its successor.
             if (plan.replacesCurrentItem) fileAttempt.requestFile()
@@ -953,9 +977,13 @@ private constructor(
                 }
             }
         } else {
-            // Keep the pending start separate from the native index until prepare() starts it.
             initialIndex = plan.currentIndex
-            if (plan.replacesCurrentItem) initialSeekTo = 0L
+            if (plan.replacesCurrentItem) {
+                initialSeekTo = 0L
+                if (awaitingFirstFile) {
+                    if (internalMediaItems.isEmpty()) stop() else prepare()
+                }
+            }
         }
         listeners.sendEvent(EVENT_TIMELINE_CHANGED) { listener ->
             listener.onTimelineChanged(timeline, TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
@@ -970,7 +998,7 @@ private constructor(
      *   than the size of the playlist, media items to the end of the playlist are removed.
      */
     override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
-        TODO("Not yet implemented")
+        replaceMediaItems(fromIndex, toIndex, mutableListOf())
     }
 
     /**
@@ -1033,21 +1061,13 @@ private constructor(
 
     /** Prepares the player. */
     override fun prepare() {
-        if (internalMediaItems.isEmpty()) return
+        val first = internalMediaItems.getOrNull(initialIndex) ?: return
+        if (released) return
         isNativePlaylistPrepared = true
-        prepareMediaItem(initialIndex, switchNativeEntry = false)
-        internalMediaItems.forEachIndexed { index, mediaItem ->
-            mpv.command(
-                arrayOf(
-                    "loadfile",
-                    "${mediaItem.localConfiguration?.uri}",
-                    if (index == 0) "replace" else "append",
-                ),
-            )
-        }
-        if (currentMediaItemIndex != initialIndex) {
-            mpv.command(arrayOf("playlist-play-index", "$initialIndex"))
-        }
+        awaitingFirstFile = true
+        currentMediaItemIndex = initialIndex
+        prepareMediaItem(initialIndex, playWhenReady, switchNativeEntry = false)
+        mpv.command(arrayOf("loadfile", "${first.localConfiguration?.uri}", "replace"))
     }
 
     /**
@@ -1200,6 +1220,17 @@ private constructor(
         @Player.Command seekCommand: Int,
         isRepeatingCurrentItem: Boolean,
     ) {
+        if (mediaItemIndex !in internalMediaItems.indices) return
+        if (
+            (!isNativePlaylistPrepared || awaitingFirstFile) &&
+                mediaItemIndex != currentMediaItemIndex
+        ) {
+            initialIndex = mediaItemIndex
+            currentMediaItemIndex = mediaItemIndex
+            initialSeekTo = positionMs.coerceAtLeast(0L)
+            if (awaitingFirstFile) prepare()
+            return
+        }
         if (mediaItemIndex == currentMediaItemIndex) {
             val seekTo = if (positionMs != C.TIME_UNSET) positionMs else initialSeekTo
             initialSeekTo =
@@ -1296,9 +1327,13 @@ private constructor(
     }
 
     override fun stop() {
+        initialIndex = currentMediaItemIndex
+        initialSeekTo = currentPosition.coerceAtLeast(0L)
         isNativePlaylistPrepared = false
+        awaitingFirstFile = false
         fileAttempt.requestFile()
         mpv.command(arrayOf("stop", "keep-playlist"))
+        setPlayerStateAndNotifyIfChanged(playbackState = STATE_IDLE)
     }
 
     /**
@@ -1308,6 +1343,7 @@ private constructor(
     override fun release() {
         if (released) return
         isNativePlaylistPrepared = false
+        awaitingFirstFile = false
         fileLoadedListeners.clear()
         if (handleAudioFocus) {
             AudioManagerCompat.abandonAudioFocusRequest(audioManager, audioFocusRequest)

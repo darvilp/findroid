@@ -15,7 +15,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -25,6 +24,7 @@ class MPVPlayerReplacementTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var player: MPVPlayer
     private lateinit var nativePlayer: MPVLib
+    private val loadedPaths = mutableListOf<String?>()
     private lateinit var fixtureDirectory: File
     private lateinit var media: List<MediaItem>
 
@@ -73,6 +73,9 @@ class MPVPlayerReplacementTest {
                     .getDeclaredField("mpvLib")
                     .apply { isAccessible = true }
                     .get(player) as MPVLib
+            player.addFileLoadedListener {
+                loadedPaths += nativePlayer.getPropertyString("path")?.let { Uri.parse(it).path }
+            }
         }
     }
 
@@ -83,7 +86,6 @@ class MPVPlayerReplacementTest {
     }
 
     @Test
-    @Ignore("Deferred nonzero native startup: https://github.com/darvilp/findroid/issues/13")
     fun metadataRefreshBeforePreparePreservesRequestedEpisodeAndPosition() {
         onMain {
             player.setMediaItems(media.take(3).toMutableList(), 2, 2000L)
@@ -91,11 +93,13 @@ class MPVPlayerReplacementTest {
             player.prepare()
         }
         awaitReady("item-2")
-        onMain { assertTrue(player.currentPosition >= 1000L) }
+        onMain {
+            assertEquals(media[2].localConfiguration?.uri?.path, loadedPaths.first())
+            assertTrue(player.currentPosition >= 1000L)
+        }
     }
 
     @Test
-    @Ignore("Deferred nonzero native startup: https://github.com/darvilp/findroid/issues/13")
     fun largerReplacementBeforePreparePreservesRequestedEpisode() {
         onMain {
             player.setMediaItems(media.take(3).toMutableList(), 2, 0L)
@@ -109,6 +113,41 @@ class MPVPlayerReplacementTest {
     }
 
     @Test
+    fun delayedPrepareWithPendingInsertionRetainsFirstFileAndPlayIntent() {
+        onMain {
+            player.setMediaItems(media.subList(1, 3), 1, 1500L)
+            player.play()
+        }
+        onMain {
+            player.prepare()
+            player.addMediaItems(0, mutableListOf(media[0]))
+        }
+        awaitReady("item-2")
+        onMain {
+            assertEquals(media[2].localConfiguration?.uri?.path, loadedPaths.first())
+            assertEquals(2, player.currentMediaItemIndex)
+            assertTrue(player.playWhenReady)
+        }
+    }
+
+    @Test
+    fun stopBeforeNativeStartCancelsPendingQueue() {
+        onMain {
+            player.setMediaItems(media.take(3), 2, 0L)
+            player.prepare()
+            player.stop()
+        }
+        onMain {
+            assertEquals(Player.STATE_IDLE, player.playbackState)
+            assertTrue(loadedPaths.isEmpty())
+            player.setMediaItems(media.take(2), 1, 0L)
+            player.prepare()
+        }
+        awaitReady("item-1")
+        onMain { assertEquals(media[1].localConfiguration?.uri?.path, loadedPaths.first()) }
+    }
+
+    @Test
     fun activeReplacementPreservesPlayingIntentAndCanStillPause() {
         startAt(0)
         onMain {
@@ -117,11 +156,12 @@ class MPVPlayerReplacementTest {
             assertTrue(player.playWhenReady)
         }
         awaitReady("item-3")
+        awaitNativePause(false)
         onMain {
             player.pause()
             assertEquals(false, player.playWhenReady)
-            assertEquals(true, nativePlayer.getPropertyBoolean("pause"))
         }
+        awaitNativePause(true)
     }
 
     @Test
@@ -133,10 +173,8 @@ class MPVPlayerReplacementTest {
             assertEquals(false, player.playWhenReady)
         }
         awaitReady("item-3")
-        onMain {
-            assertEquals(false, player.isPlaying)
-            assertEquals(true, nativePlayer.getPropertyBoolean("pause"))
-        }
+        onMain { assertEquals(false, player.isPlaying) }
+        awaitNativePause(true)
     }
 
     @Test
@@ -216,6 +254,16 @@ class MPVPlayerReplacementTest {
                 )
         }
         awaitReady("item-$index")
+    }
+
+    private fun awaitNativePause(expected: Boolean) {
+        // Native writes are queued. Waiting on the instrumentation thread leaves the UI responsive.
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (nativePlayer.getPropertyBoolean("pause") == expected) return
+            SystemClock.sleep(50L)
+        }
+        assertEquals(expected, nativePlayer.getPropertyBoolean("pause"))
     }
 
     private fun awaitReady(mediaId: String) {
