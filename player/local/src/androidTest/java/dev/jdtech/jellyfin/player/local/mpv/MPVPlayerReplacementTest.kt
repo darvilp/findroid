@@ -137,6 +137,24 @@ class MPVPlayerReplacementTest {
     }
 
     @Test
+    fun pauseDuringPrepareStopsNativePlaybackUntilExplicitPlay() {
+        onMain {
+            player.setMediaItems(listOf(media[0]), 0, 0L)
+            player.play()
+            player.prepare()
+            // Pause before the main thread can handle any native file-loaded callbacks.
+            player.pause()
+        }
+        awaitReady("item-0")
+        awaitNativePause(true)
+        onMain {
+            assertEquals(false, player.isPlaying)
+            player.play()
+        }
+        awaitNativePause(false)
+    }
+
+    @Test
     fun delayedPrepareWithPendingInsertionRetainsFirstFileAndPlayIntent() {
         onMain {
             player.setMediaItems(media.subList(1, 3), 1, 1500L)

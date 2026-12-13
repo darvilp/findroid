@@ -583,10 +583,8 @@ private constructor(
                     if (!isPlayerReady) {
                         isPlayerReady = true
                         seekTo(C.TIME_UNSET)
-                        if (playWhenReady) {
-                            Timber.d("Starting playback...")
-                            mpv.setPropertyBoolean("pause", false)
-                        }
+                        // A background or remote pause may have arrived during loading.
+                        mpv.setPropertyBoolean("pause", !playWhenReady)
                         for (videoListener in videoListeners) {
                             videoListener.onRenderedFirstFrame()
                         }
@@ -1274,6 +1272,9 @@ private constructor(
             playbackError = null
             resetInternalState()
             currentPlayWhenReady = playWhenReady
+            // MPV starts unpaused and retains the previous file's pause property. Keep the
+            // native clock stopped until the first restart applies the latest Media3 intent.
+            mpv.setPropertyBoolean("pause", true)
             mediaItem.localConfiguration?.subtitleConfigurations?.forEach { subtitle ->
                 initialCommands.add(
                     arrayOf(
