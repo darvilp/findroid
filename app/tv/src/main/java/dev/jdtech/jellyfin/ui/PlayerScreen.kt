@@ -62,6 +62,7 @@ import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationState
 import dev.jdtech.jellyfin.player.local.domain.PlaybackDetailsTarget
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationState
+import dev.jdtech.jellyfin.player.local.mpv.MpvDecoderState
 import dev.jdtech.jellyfin.player.local.presentation.PlayerEvents
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import dev.jdtech.jellyfin.presentation.theme.spacings
@@ -163,16 +164,13 @@ fun PlayerScreen(
     var currentPosition by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(viewModel.player.isPlaying) }
     var playWhenReady by remember { mutableStateOf(viewModel.player.playWhenReady) }
-    var hardwareDecodingActive by remember { mutableStateOf<Boolean?>(null) }
+    val decoderState = viewModel.mpvDecoderState?.collectAsState()?.value
     LaunchedEffect(lifecycleOwner, viewModel.player) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 currentPosition = viewModel.player.currentPosition
                 isPlaying = viewModel.player.isPlaying
                 playWhenReady = viewModel.player.playWhenReady
-                hardwareDecodingActive =
-                    if (viewModel.uiState.value.fileLoaded) viewModel.isHardwareDecodingActive()
-                    else null
                 delay(300L)
             }
         }
@@ -220,7 +218,7 @@ fun PlayerScreen(
         if (chapterNavigation.nextChapter != null) add(PlayerControl.NextChapter)
         add(PlayerControl.Audio)
         add(PlayerControl.Subtitles)
-        if (hardwareDecodingActive != null) add(PlayerControl.HardwareDecoder)
+        if (decoderState != null) add(PlayerControl.HardwareDecoder)
     }
     val bottomControls = buildList {
         if (uiState.playlistNavigation.canGoPrevious) add(PlayerControl.PreviousEpisode)
@@ -454,11 +452,8 @@ fun PlayerScreen(
                             trackDialogReturnControl = PlayerControl.Subtitles
                             selectedTrackType = C.TRACK_TYPE_TEXT
                         },
-                        hardwareDecodingActive = hardwareDecodingActive,
-                        onSetHardwareDecodingEnabled = { enabled ->
-                            hardwareDecodingActive = enabled
-                            viewModel.setHardwareDecodingEnabled(enabled)
-                        },
+                        decoderState = decoderState,
+                        onSetHardwareDecodingEnabled = viewModel::setHardwareDecodingEnabled,
                     )
                 },
             )
@@ -610,7 +605,7 @@ private fun VideoPlayerControls(
     onNextEpisode: () -> Unit,
     onSelectAudio: () -> Unit,
     onSelectSubtitles: () -> Unit,
-    hardwareDecodingActive: Boolean?,
+    decoderState: MpvDecoderState?,
     onSetHardwareDecodingEnabled: (Boolean) -> Unit,
 ) {
     fun requester(control: PlayerControl?): FocusRequester =
@@ -771,13 +766,18 @@ private fun VideoPlayerControls(
                     modifier = actionModifier(PlayerControl.Subtitles),
                     onClick = onSelectSubtitles,
                 )
-                hardwareDecodingActive?.let { active ->
-                    val enableHardwareDecoding = !active
+                decoderState?.let { decoder ->
+                    val enableHardwareDecoding = !decoder.hardwareSelected
+                    val mode =
+                        stringResource(
+                            if (decoder.hardwareSelected) R.string.hw_decoder
+                            else R.string.sw_decoder,
+                        )
                     VideoPlayerMediaTextButton(
                         label =
-                            stringResource(
-                                if (active) R.string.hw_decoder else R.string.sw_decoder,
-                            ),
+                            if (decoder.hardwareActive == null) {
+                                stringResource(R.string.decoder_pending, mode)
+                            } else mode,
                         state = state,
                         modifier = actionModifier(PlayerControl.HardwareDecoder),
                         contentDescription =

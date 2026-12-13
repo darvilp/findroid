@@ -101,6 +101,7 @@
     <string name="restart_current_item">Restart current item</string>
     <string name="hw_decoder">HW</string>
     <string name="sw_decoder">SW</string>
+    <string name="decoder_pending">%1$s?</string>
     <string name="switch_to_hardware_decoding">Switch to hardware decoding</string>
     <string name="switch_to_software_decoding">Switch to software decoding</string>
     <string name="previous_chapter">Previous chapter</string>

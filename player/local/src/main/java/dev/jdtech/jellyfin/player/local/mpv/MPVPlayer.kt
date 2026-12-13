@@ -43,6 +43,9 @@ import dev.jdtech.mpv.MPVLib.MpvFormat
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -118,6 +121,11 @@ private constructor(
     private lateinit var audioFocusRequest: AudioFocusRequestCompat
     private val handler: Handler = Handler(context.mainLooper)
     private val fileAttempt = MpvPlaybackAttempt()
+    private val _decoderState =
+        MutableStateFlow(
+            MpvDecoderState(hardwareRequested = isHardwareDecodingActive(hwDec) == true),
+        )
+    val decoderState = _decoderState.asStateFlow()
 
     private constructor(
         builder: Builder,
@@ -568,7 +576,9 @@ private constructor(
                         listener.onPositionDiscontinuity(DISCONTINUITY_REASON_SEEK)
                     }
                 }
+                MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> refreshDecoderState(generation)
                 MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    refreshDecoderState(generation)
                     if (!isPlayerReady) {
                         isPlayerReady = true
                         seekTo(C.TIME_UNSET)
@@ -1046,6 +1056,7 @@ private constructor(
     }
 
     private fun resetInternalState() {
+        _decoderState.update { it.copy(hardwareActive = null) }
         isPlayerReady = false
         isSeekable = false
         playbackState = STATE_IDLE
@@ -1310,10 +1321,21 @@ private constructor(
         }
     }
 
-    fun isHardwareDecodingActive(): Boolean? =
-        isHardwareDecodingActive(mpv.getPropertyString("hwdec-current"))
+    // MPV can reload a decoder without reporting a changed hwdec-current value. Query it
+    // after reconfiguration without blocking the TV controls or waiting for Media3 STATE_READY.
+    private fun refreshDecoderState(generation: Long) {
+        calls.post("get hwdec-current") {
+            val active = isHardwareDecodingActive(mpvLib.getPropertyString("hwdec-current"))
+            handler.post {
+                if (!released && fileAttempt.accepts(generation)) {
+                    _decoderState.update { it.copy(hardwareActive = active) }
+                }
+            }
+        }
+    }
 
     fun setHardwareDecodingEnabled(enabled: Boolean) {
+        _decoderState.update { it.copy(hardwareRequested = enabled) }
         mpv.setPropertyString("hwdec", requestedHwdec(enabled, hwDec))
     }
 

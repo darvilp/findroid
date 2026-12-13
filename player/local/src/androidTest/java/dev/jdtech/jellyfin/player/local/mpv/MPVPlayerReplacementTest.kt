@@ -86,6 +86,30 @@ class MPVPlayerReplacementTest {
     }
 
     @Test
+    fun decoderCanBeChangedBeforeAnyMediaIsLoaded() {
+        onMain {
+            assertEquals(MpvDecoderState(hardwareRequested = true), player.decoderState.value)
+            player.setHardwareDecodingEnabled(false)
+            assertEquals(MpvDecoderState(hardwareRequested = false), player.decoderState.value)
+        }
+        awaitHwdec("no")
+        onMain {
+            player.setHardwareDecodingEnabled(true)
+            assertTrue(player.decoderState.value.hardwareSelected)
+        }
+        awaitHwdec("mediacodec")
+    }
+
+    private fun awaitHwdec(expected: String) {
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (nativePlayer.getPropertyString("hwdec") == expected) return
+            SystemClock.sleep(50)
+        }
+        assertEquals(expected, nativePlayer.getPropertyString("hwdec"))
+    }
+
+    @Test
     fun metadataRefreshBeforePreparePreservesRequestedEpisodeAndPosition() {
         onMain {
             player.setMediaItems(media.take(3).toMutableList(), 2, 2000L)

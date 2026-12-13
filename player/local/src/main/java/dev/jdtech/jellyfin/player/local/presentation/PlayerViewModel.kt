@@ -1225,7 +1225,8 @@ constructor(
         )
     }
 
-    fun isHardwareDecodingActive(): Boolean? = (player as? MPVPlayer)?.isHardwareDecodingActive()
+    val mpvDecoderState
+        get() = (player as? MPVPlayer)?.decoderState
 
     fun setHardwareDecodingEnabled(enabled: Boolean) {
         (player as? MPVPlayer)?.setHardwareDecodingEnabled(enabled)

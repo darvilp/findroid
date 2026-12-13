@@ -1,5 +1,11 @@
 package dev.jdtech.jellyfin.player.local.mpv
 
+/** The decoder can be selected before MPV has opened the video or reported an active mode. */
+data class MpvDecoderState(val hardwareRequested: Boolean, val hardwareActive: Boolean? = null) {
+    val hardwareSelected: Boolean
+        get() = hardwareActive ?: hardwareRequested
+}
+
 internal fun isHardwareDecodingActive(currentHwdec: String?): Boolean? = currentHwdec?.let {
     it != SOFTWARE_DECODING
 }
