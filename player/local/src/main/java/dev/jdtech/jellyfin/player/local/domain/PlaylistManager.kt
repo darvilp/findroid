@@ -276,12 +276,20 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         val selectionVersion = queueTrackSelectionVersion
 
         val queueSelection =
-            if (requestedTrackSelection == null && queueTracks != SeriesTracks()) {
+            if (
+                queueTracks != SeriesTracks() &&
+                    (requestedTrackSelection?.audioStreamIndex == null ||
+                        requestedTrackSelection.subtitleStreamIndex == null)
+            ) {
                 try {
                     val sources = repository.getMediaSources(id, includePath = false)
                     sources
-                        .firstOrNull { it.type == FindroidSourceType.REMOTE }
-                        ?.let(queueTracks::resolve)
+                        .firstOrNull {
+                            it.type == FindroidSourceType.REMOTE &&
+                                (requestedTrackSelection == null ||
+                                    requestedTrackSelection.mediaSourceId == it.id)
+                        }
+                        ?.let { queueTracks.resolve(it, requestedTrackSelection) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -291,7 +299,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             } else {
                 null
             }
-        val candidateSelection = requestedTrackSelection ?: queueSelection
+        val candidateSelection = queueSelection ?: requestedTrackSelection
         val mediaSources =
             repository.getMediaSources(
                 itemId = id,
@@ -382,6 +390,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             trickplayInfo = trickplayInfo,
             initialAudioStreamIndex = resolved.initialTrackSelection?.audioStreamIndex,
             initialSubtitleStreamIndex = resolved.initialTrackSelection?.subtitleStreamIndex,
+            hasServerTrackDefaults = mediaSource.type == FindroidSourceType.REMOTE,
             defaultAudioStreamIndex = mediaSource.defaultAudioStreamIndex,
             defaultSubtitleStreamIndex = mediaSource.defaultSubtitleStreamIndex,
         )

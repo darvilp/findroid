@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val freshLaunch = lastNonConfigurationInstance == null
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -26,6 +27,8 @@ class MainActivity : ComponentActivity() {
                         hasServers = state.hasServers,
                         hasCurrentServer = state.hasCurrentServer,
                         hasCurrentUser = state.hasCurrentUser,
+                        freshLaunch = freshLaunch,
+                        showUserPickerOnStartup = viewModel.showUserPickerOnStartup,
                     )
                 }
             }

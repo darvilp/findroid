@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.ui
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationDirection
 import dev.jdtech.jellyfin.player.local.domain.ChapterNavigationState
 import dev.jdtech.jellyfin.player.local.domain.PlaybackDetailsTarget
 import dev.jdtech.jellyfin.player.local.domain.PlaylistNavigationState
+import dev.jdtech.jellyfin.player.local.domain.reportPlaybackPeriodically
 import dev.jdtech.jellyfin.player.local.mpv.MpvDecoderState
 import dev.jdtech.jellyfin.player.local.presentation.PlayerEvents
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
@@ -101,13 +103,11 @@ fun PlayerScreen(
     val context = LocalContext.current
     val currentView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = LocalActivity.current
 
     LaunchedEffect(lifecycleOwner, viewModel) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                delay(5_000L)
-                viewModel.updatePlaybackProgress()
-            }
+            reportPlaybackPeriodically(viewModel::updatePlaybackProgress)
         }
     }
 
@@ -133,6 +133,11 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             lifecycle = event
             when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (activity?.isChangingConfigurations != true)
+                        viewModel.pauseTvPlayerForBackground()
+                }
+                Lifecycle.Event.ON_RESUME -> viewModel.onTvPlayerResumed()
                 Lifecycle.Event.ON_STOP -> {
                     mediaSession?.release()
                     mediaSession = null
@@ -400,7 +405,6 @@ fun PlayerScreen(
                         when (lifecycle) {
                             Lifecycle.Event.ON_PAUSE -> {
                                 playerView.onPause()
-                                playerView.player?.pause()
                             }
                             Lifecycle.Event.ON_RESUME -> playerView.onResume()
                             else -> Unit

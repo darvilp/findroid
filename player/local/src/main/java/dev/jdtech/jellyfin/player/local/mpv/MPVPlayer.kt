@@ -117,6 +117,7 @@ private constructor(
     }
 
     private val audioManager: AudioManager by lazy { context.getSystemService()!! }
+    private val audioFocusResumeGuard = MpvAudioFocusResumeGuard()
     private var audioFocusCallback: () -> Unit = {}
     private lateinit var audioFocusRequest: AudioFocusRequestCompat
     private val handler: Handler = Handler(context.mainLooper)
@@ -785,20 +786,20 @@ private constructor(
      *   [AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK].
      */
     override fun onAudioFocusChange(focusChange: Int) {
+        if (released) return
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                val oldAudioFocusCallback = audioFocusCallback
-                val wasPlaying = isPlaying
+                val restore =
+                    audioFocusResumeGuard.restoreAfterLoss(isPlaying, audioFocusCallback) {
+                        if (!released) playWhenReady = true
+                    }
                 mpv.setPropertyBoolean("pause", true)
                 setPlayerStateAndNotifyIfChanged(
                     playWhenReady = false,
                     playWhenReadyChangeReason = PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
                 )
-                audioFocusCallback = {
-                    oldAudioFocusCallback()
-                    if (wasPlaying) mpv.setPropertyBoolean("pause", false)
-                }
+                audioFocusCallback = restore
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 mpv.command(arrayOf("multiply", "volume", "$AUDIO_FOCUS_DUCKING"))
@@ -1122,25 +1123,24 @@ private constructor(
      * @param playWhenReady Whether playback should proceed when ready.
      */
     override fun setPlayWhenReady(playWhenReady: Boolean) {
-        if (currentPlayWhenReady != playWhenReady) {
-            setPlayerStateAndNotifyIfChanged(
-                playWhenReady = playWhenReady,
-                playWhenReadyChangeReason = PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
-            )
-            if (isPlayerReady) {
-                // Request audio focus when starting playback
-                if (handleAudioFocus && playWhenReady) {
-                    val res = AudioManagerCompat.requestAudioFocus(audioManager, audioFocusRequest)
-                    if (res != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                        mpv.setPropertyBoolean("pause", true)
-                    } else {
-                        mpv.setPropertyBoolean("pause", false)
-                    }
-                } else {
-                    mpv.setPropertyBoolean("pause", !playWhenReady)
-                }
-            }
-        }
+        if (!playWhenReady) audioFocusResumeGuard.onExplicitPause()
+        commitMpvPlaybackIntent(
+            requested = playWhenReady,
+            currentIntent = { currentPlayWhenReady },
+            notifyIntent = {
+                setPlayerStateAndNotifyIfChanged(
+                    playWhenReady = it,
+                    playWhenReadyChangeReason = PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+                )
+            },
+            isReady = { isPlayerReady && !released },
+            requestAudioFocus = {
+                !handleAudioFocus ||
+                    AudioManagerCompat.requestAudioFocus(audioManager, audioFocusRequest) ==
+                        AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            },
+            setNativePaused = { mpv.setPropertyBoolean("pause", it) },
+        )
     }
 
     /**

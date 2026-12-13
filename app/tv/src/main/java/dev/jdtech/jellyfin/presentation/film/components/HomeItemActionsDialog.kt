@@ -9,22 +9,20 @@ import dev.jdtech.jellyfin.models.FindroidItem
 @Composable
 fun HomeItemActionsDialog(
     item: FindroidItem,
-    onMarkAsPlayed: () -> Unit,
+    onMarkAsPlayed: (() -> Unit)?,
+    onViewDetails: (() -> Unit)?,
     onDismissRequest: () -> Unit,
 ) {
-    PlayedActionDialog(
+    ItemActionsDialog(
         title =
             when (item) {
                 is FindroidEpisode ->
-                    stringResource(
-                        CoreR.string.episode_name,
-                        item.indexNumber,
-                        item.name,
-                    )
+                    stringResource(CoreR.string.episode_name, item.indexNumber, item.name)
                 else -> item.name
             },
         actionLabel = stringResource(CoreR.string.mark_as_played),
         onAction = onMarkAsPlayed,
+        onViewDetails = onViewDetails,
         onDismissRequest = onDismissRequest,
     )
 }

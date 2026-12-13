@@ -41,10 +41,7 @@ object ApiModule {
             val serverAddress = serverWithAddressAndUser.address ?: return@runBlocking jellyfinApi
             val user = serverWithAddressAndUser.user
 
-            jellyfinApi.apply {
-                api.update(baseUrl = serverAddress.address, accessToken = user?.accessToken)
-                userId = user?.id
-            }
+            jellyfinApi.initializeSession(serverAddress.address, user?.accessToken, user?.id)
         }
 
         return jellyfinApi

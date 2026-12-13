@@ -44,17 +44,15 @@ fun NavigationRoot(
     hasServers: Boolean,
     hasCurrentServer: Boolean,
     hasCurrentUser: Boolean,
+    freshLaunch: Boolean,
+    showUserPickerOnStartup: Boolean,
 ) {
     val setupComplete = hasServers && hasCurrentServer && hasCurrentUser
 
-    val setupStartRoute: NavKey =
-        when {
-            hasServers && hasCurrentServer -> UsersRoute
-            hasServers -> ServersRoute
-            else -> WelcomeRoute
-        }
-
-    val backStack = rememberNavBackStack(if (setupComplete) MainRoute else setupStartRoute)
+    val setupStartRoute = tvStartDestination(hasServers, hasCurrentServer, false)
+    val start =
+        tvStartDestination(hasServers, hasCurrentServer, hasCurrentUser, showUserPickerOnStartup)
+    val backStack = rememberNavBackStack(start)
 
     // The entry decorators hold the per-entry SavedState and ViewModel stores. They must be
     // hoisted here so the retained state survives the setup/main switch.
@@ -69,7 +67,10 @@ fun NavigationRoot(
     // reset happens during composition (rather than in a LaunchedEffect, which only runs after
     // the first frame has been composed) so the first frame of the new mode already shows the
     // right screen.
-    val appliedSetupMode = remember { AppliedSetupMode(setupComplete) }
+    val appliedSetupMode = remember {
+        reconcileTvStartup(backStack, start, freshLaunch)
+        AppliedSetupMode(setupComplete)
+    }
     if (appliedSetupMode.setupComplete != setupComplete) {
         backStack.clear()
         backStack.add(if (setupComplete) MainRoute else setupStartRoute)
@@ -221,7 +222,7 @@ private fun EntryProviderScope<NavKey>.tvEntries(
             navigateToMovie = resumedAction { itemId -> navigate(MovieRoute(itemId.toString())) },
             navigateToShow = resumedAction { itemId -> navigate(ShowRoute(itemId.toString())) },
             navigateToSeason = resumedAction { id -> navigate(SeasonRoute(id.toString())) },
-            navigateToPlayer = resumedAction { itemId -> navigate(PlayerRoute.episode(itemId)) },
+            navigateToPlayer = resumedAction { route -> navigate(route) },
         )
     }
     entry<LibraryRoute> { key ->

@@ -48,6 +48,10 @@ class SetupRepositoryImpl(
 
     override suspend fun deleteServer(serverId: String) {
         database.deleteServer(serverId)
+        if (appPreferences.getValue(appPreferences.currentServer) == serverId) {
+            jellyfinApi.updateSession(null, null, null)
+            appPreferences.setValue(appPreferences.currentServer, null)
+        }
     }
 
     override suspend fun getIsQuickConnectEnabled(): Boolean =
@@ -68,10 +72,7 @@ class SetupRepositoryImpl(
         val serverAddress = serverWithAddressAndUser.address ?: return
         val user = serverWithAddressAndUser.user
 
-        jellyfinApi.apply {
-            api.update(baseUrl = serverAddress.address, accessToken = user?.accessToken)
-            userId = user?.id
-        }
+        jellyfinApi.updateSession(serverAddress.address, user?.accessToken, user?.id)
     }
 
     override suspend fun addServer(address: String): Server {
@@ -167,9 +168,7 @@ class SetupRepositoryImpl(
                 server
             }
 
-        jellyfinApi.apply {
-            api.update(baseUrl = recommendedServerInfo.address, accessToken = null)
-        }
+        jellyfinApi.updateSession(recommendedServerInfo.address, null, null)
 
         return server
     }
@@ -244,10 +243,7 @@ class SetupRepositoryImpl(
         database.insertUser(user)
         database.updateServerCurrentUser(authenticationResult.serverId!!, user.id)
 
-        jellyfinApi.apply {
-            api.update(accessToken = authenticationResult.accessToken)
-            userId = authenticationResult.user?.id
-        }
+        jellyfinApi.updateSessionUser(authenticationResult.accessToken, user.id)
     }
 
     override suspend fun getUsers(serverId: String): List<User> {
@@ -267,13 +263,8 @@ class SetupRepositoryImpl(
     }
 
     override suspend fun deleteUser(userId: UUID) {
-        // Let the user delete the current active user for now
-        /*val currentUser = getCurrentUser() ?: return
-        if (userId == currentUser.id) {
-            Timber.e("You cannot delete the current user")
-            return
-        }*/
         database.deleteUser(userId)
+        if (jellyfinApi.userId == userId) jellyfinApi.updateSessionUser(null, null)
     }
 
     override suspend fun setCurrentUser(userId: UUID) {
@@ -282,10 +273,7 @@ class SetupRepositoryImpl(
         server.currentUserId = user.id
         database.updateServer(server)
 
-        jellyfinApi.apply {
-            api.update(accessToken = user.accessToken)
-            this.userId = user.id
-        }
+        jellyfinApi.updateSessionUser(user.accessToken, user.id)
     }
 
     override suspend fun setCurrentAddress(addressId: UUID) {
@@ -296,6 +284,6 @@ class SetupRepositoryImpl(
         }
         server.currentServerAddressId = address.id
         database.updateServer(server)
-        jellyfinApi.apply { api.update(baseUrl = address.address) }
+        jellyfinApi.updateSessionAddress(address.address)
     }
 }

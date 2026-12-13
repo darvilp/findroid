@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,18 +21,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
+import dev.jdtech.jellyfin.PlayerRoute
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSection
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeSuggestions
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyHomeView
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.film.presentation.home.HomeState
 import dev.jdtech.jellyfin.film.presentation.home.HomeViewModel
-import dev.jdtech.jellyfin.models.FindroidEpisode
-import dev.jdtech.jellyfin.models.FindroidMovie
-import dev.jdtech.jellyfin.models.FindroidSeason
-import dev.jdtech.jellyfin.models.FindroidShow
 import dev.jdtech.jellyfin.presentation.film.components.HomeCarousel
-import dev.jdtech.jellyfin.presentation.film.components.HomeRow
 import dev.jdtech.jellyfin.presentation.film.components.HomeSection
 import dev.jdtech.jellyfin.presentation.film.components.HomeView
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
@@ -42,36 +40,32 @@ import java.util.UUID
 fun HomeScreen(
     navigateToMovie: (itemId: UUID) -> Unit,
     navigateToShow: (itemId: UUID) -> Unit,
-    navigateToSeason: (seasonId: UUID) -> Unit,
-    navigateToPlayer: (itemId: UUID) -> Unit,
+    navigateToSeason: (itemId: UUID) -> Unit,
+    navigateToPlayer: (route: PlayerRoute) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
     isLoading: (Boolean) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) { viewModel.loadData() }
+    LaunchedEffect(state.sessionRevision) { viewModel.loadData() }
 
     LaunchedEffect(state.isLoading) { isLoading(state.isLoading) }
 
-    HomeScreenLayout(
-        state = state,
-        onAction = { action ->
-            when (action) {
-                is HomeAction.OnItemClick -> {
-                    when (action.item) {
-                        is FindroidMovie -> navigateToMovie(action.item.id)
-                        is FindroidShow -> navigateToShow(action.item.id)
-                        is FindroidSeason -> navigateToSeason(action.item.id)
-                        is FindroidEpisode -> {
-                            navigateToPlayer(action.item.id)
-                        }
-                    }
-                }
-                else -> Unit
-            }
-            viewModel.onAction(action)
-        },
-    )
+    key(state.sessionRevision) {
+        HomeScreenLayout(
+            state = state,
+            onAction = { action ->
+                dispatchHomeNavigation(
+                    action,
+                    navigateToMovie,
+                    navigateToShow,
+                    navigateToSeason,
+                    navigateToPlayer,
+                )
+                viewModel.onAction(action)
+            },
+        )
+    }
 }
 
 @Composable

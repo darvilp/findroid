@@ -76,12 +76,19 @@ internal data class SeriesTracks(
     val subtitle: QueueTrackFingerprint? = null,
     val subtitlesOff: Boolean = false,
 ) {
-    fun resolve(source: FindroidSource): InitialTrackSelection? {
+    fun resolve(
+        source: FindroidSource,
+        explicit: InitialTrackSelection? = null,
+    ): InitialTrackSelection? {
+        if (explicit != null && explicit.mediaSourceId != source.id) return null
         if (source.id.isBlank()) return null
-        val audioIndex = audio?.let { QueueTrackSelectionResolver.resolve(it, source.mediaStreams) }
+        val audioIndex =
+            explicit?.audioStreamIndex
+                ?: audio?.let { QueueTrackSelectionResolver.resolve(it, source.mediaStreams) }
         val subtitleIndex =
-            if (subtitlesOff) InitialTrackSelection.SUBTITLE_OFF
-            else subtitle?.let { QueueTrackSelectionResolver.resolve(it, source.mediaStreams) }
+            explicit?.subtitleStreamIndex
+                ?: if (subtitlesOff) InitialTrackSelection.SUBTITLE_OFF
+                else subtitle?.let { QueueTrackSelectionResolver.resolve(it, source.mediaStreams) }
         if (audioIndex == null && subtitleIndex == null) return null
         return InitialTrackSelection(source.id, audioIndex, subtitleIndex)
     }

@@ -20,6 +20,8 @@ class MainViewModel
 @Inject
 constructor(private val appPreferences: AppPreferences, private val database: ServerDatabaseDao) :
     ViewModel() {
+    val showUserPickerOnStartup = appPreferences.getValue(appPreferences.showUserPickerOnStartup)
+
     private val _state = MutableStateFlow(MainState())
     val state = _state.asStateFlow()
 

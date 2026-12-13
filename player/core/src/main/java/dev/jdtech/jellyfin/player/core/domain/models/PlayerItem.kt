@@ -21,4 +21,5 @@ data class PlayerItem(
     val initialSubtitleStreamIndex: Int? = null,
     val defaultAudioStreamIndex: Int? = null,
     val defaultSubtitleStreamIndex: Int? = null,
+    val hasServerTrackDefaults: Boolean = false,
 ) : Parcelable

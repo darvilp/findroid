@@ -11,16 +11,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.jdtech.jellyfin.film.R as FilmR
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.models.HomeItem
 import dev.jdtech.jellyfin.presentation.theme.spacings
 import dev.jdtech.jellyfin.ui.components.Direction
-import dev.jdtech.jellyfin.ui.components.ItemCard
 
 @Composable
 fun HomeView(
@@ -42,17 +41,12 @@ fun HomeView(
             contentPadding = itemsPadding,
         ) {
             itemsIndexed(view.view.items, key = { _, item -> item.id }) { index, item ->
-                ItemCard(
+                HomeSectionItem(
                     item = item,
                     direction = Direction.VERTICAL,
-                    showSeriesName = true,
-                    onClick = { onAction(HomeAction.OnItemClick(it)) },
-                    surfaceModifier =
-                        if (index == 0 && fallbackFocusRequester != null) {
-                            Modifier.focusRequester(fallbackFocusRequester)
-                        } else {
-                            Modifier
-                        },
+                    onAction = onAction,
+                    row = HomeRow.Latest,
+                    fallbackFocusRequester = fallbackFocusRequester.takeIf { index == 0 },
                 )
             }
         }

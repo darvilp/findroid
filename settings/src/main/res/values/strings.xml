@@ -8,6 +8,7 @@
     <string name="settings_category_download">Downloads</string>
     <string name="settings_category_appearance">Appearance</string>
     <string name="settings_category_interface">Interface</string>
+    <string name="show_user_picker_on_startup">Show user picker on startup</string>
     <string name="settings_category_device">Device</string>
     <string name="settings_category_cache">Cache</string>
     <string name="settings_use_cache_title">Cache images</string>

@@ -44,6 +44,20 @@ class SeriesTrackPreferenceTest {
             listOf(audio.copy(index = 4), subtitle.copy(index = 9)),
         )
 
+    @Test
+    fun partialSelectionOnlyOverridesOneMatchingTrack() {
+        val saved =
+            SeriesTracks(
+                QueueTrackFingerprint.fromStream(audio, listOf(audio)),
+                subtitlesOff = true,
+            )
+        val audioOnly = InitialTrackSelection(source.id, audioStreamIndex = 2)
+        val subOnly = InitialTrackSelection(source.id, subtitleStreamIndex = 9)
+        assertEquals(InitialTrackSelection(source.id, 2, -1), saved.resolve(source, audioOnly))
+        assertEquals(InitialTrackSelection(source.id, 4, 9), saved.resolve(source, subOnly))
+        assertNull(saved.resolve(source, audioOnly.copy(mediaSourceId = "other")))
+    }
+
     private fun preference(
         server: String = "server",
         user: UUID = userId,

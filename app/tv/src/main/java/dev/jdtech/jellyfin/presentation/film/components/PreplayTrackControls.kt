@@ -86,6 +86,7 @@ fun PreplayTrackControls(
                                 selectedIndex = state.selectedAudioStreamIndex,
                                 defaultIndex = choices?.defaultAudioStreamIndex,
                                 kind = PreplayTrackKind.Audio,
+                                preferredLanguage = state.preferredAudioLanguage,
                             ),
                         ),
                     maxLines = 1,
@@ -112,6 +113,8 @@ fun PreplayTrackControls(
                                     selectedIndex = state.selectedSubtitleStreamIndex,
                                     defaultIndex = choices?.defaultSubtitleStreamIndex,
                                     kind = PreplayTrackKind.Subtitle,
+                                    preferredLanguage = state.preferredSubtitleLanguage,
+                                    hasDefaults = choices != null,
                                 )
                             },
                         ),
@@ -276,10 +279,7 @@ private fun TrackChoiceRow(
         border =
             ClickableSurfaceDefaults.border(
                 focusedBorder =
-                    Border(
-                        BorderStroke(4.dp, Color.White),
-                        shape = RoundedCornerShape(10.dp),
-                    ),
+                    Border(BorderStroke(4.dp, Color.White), shape = RoundedCornerShape(10.dp)),
             ),
         scale = ClickableSurfaceScale.None,
     ) {
@@ -319,15 +319,53 @@ private fun selectedLabel(
     selectedIndex: Int?,
     defaultIndex: Int?,
     kind: PreplayTrackKind,
+    preferredLanguage: String? = null,
+    hasDefaults: Boolean = false,
+): String {
+    return preplaySelectionLabel(
+        choices,
+        selectedIndex,
+        defaultIndex,
+        kind,
+        preferredLanguage,
+        hasDefaults,
+        stringResource(R.string.preplay_use_default),
+        stringResource(R.string.preplay_off),
+        stringResource(dev.jdtech.jellyfin.core.R.string.unknown_error),
+    )
+}
+
+internal fun preplaySelectionLabel(
+    choices: List<PlaybackTrackChoice>,
+    selectedIndex: Int?,
+    defaultIndex: Int?,
+    kind: PreplayTrackKind,
+    preferredLanguage: String?,
+    hasDefaults: Boolean,
+    defaultLabel: String,
+    offLabel: String,
+    unknownLabel: String,
+    locale: java.util.Locale = java.util.Locale.getDefault(),
 ): String {
     if (selectedIndex != null) {
-        return choices.firstOrNull { it.streamIndex == selectedIndex }?.preplayLabel(kind)?.compact
-            ?: stringResource(dev.jdtech.jellyfin.core.R.string.unknown_error)
+        return choices
+            .firstOrNull { it.streamIndex == selectedIndex }
+            ?.preplayLabel(kind, locale)
+            ?.compact ?: unknownLabel
+    }
+    if (!preferredLanguage.isNullOrBlank()) {
+        val language =
+            java.util.Locale.forLanguageTag(preferredLanguage).getDisplayLanguage(locale).ifBlank {
+                preferredLanguage
+            }
+        return "$defaultLabel — $language"
     }
     val default = choices.firstOrNull { it.streamIndex == defaultIndex }
     return if (default == null) {
-        stringResource(R.string.preplay_use_default)
+        if (kind == PreplayTrackKind.Subtitle && hasDefaults) {
+            "$defaultLabel — $offLabel"
+        } else defaultLabel
     } else {
-        "${stringResource(R.string.preplay_use_default)} — ${default.preplayLabel(kind).compact}"
+        "$defaultLabel — ${default.preplayLabel(kind, locale).compact}"
     }
 }

@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.presentation.film.components
 
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovie
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -11,6 +11,7 @@ import dev.jdtech.jellyfin.models.playbackTrackChoices
 import dev.jdtech.jellyfin.player.local.domain.SeriesTrackPreference
 import dev.jdtech.jellyfin.player.local.domain.SeriesTrackStore
 import dev.jdtech.jellyfin.repository.JellyfinRepository
+import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,8 @@ data class PreplayTrackSelectionState(
     val selectedSubtitleStreamIndex: Int? = null,
     val loading: Boolean = false,
     val error: Throwable? = null,
+    val preferredAudioLanguage: String? = null,
+    val preferredSubtitleLanguage: String? = null,
 ) {
     fun initialTrackSelection(expectedItemId: UUID? = null): InitialTrackSelection? {
         val currentChoices = choices ?: return null
@@ -91,8 +94,11 @@ internal fun FindroidEpisode.trackReferenceLabel(): String =
 @HiltViewModel
 class PreplayTrackSelectionViewModel
 @Inject
-constructor(private val repository: JellyfinRepository, private val trackStore: SeriesTrackStore) :
-    ViewModel() {
+constructor(
+    private val repository: JellyfinRepository,
+    private val trackStore: SeriesTrackStore,
+    private val preferences: AppPreferences,
+) : ViewModel() {
     private var seriesPreference: SeriesTrackPreference? = null
     private var source: FindroidSource? = null
     private val _state = MutableStateFlow(PreplayTrackSelectionState())
@@ -108,7 +114,12 @@ constructor(private val repository: JellyfinRepository, private val trackStore: 
             return
         }
         source = null
-        val previousState = _state.value
+        val previousState =
+            _state.value.copy(
+                preferredAudioLanguage = preferences.getValue(preferences.preferredAudioLanguage),
+                preferredSubtitleLanguage =
+                    preferences.getValue(preferences.preferredSubtitleLanguage),
+            )
         _state.value =
             previousState.copy(
                 referenceItemId = referenceItemId,

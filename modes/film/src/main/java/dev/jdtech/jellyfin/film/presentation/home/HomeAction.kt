@@ -5,7 +5,9 @@ import dev.jdtech.jellyfin.models.FindroidItem
 import java.util.UUID
 
 sealed interface HomeAction {
-    data class OnItemClick(val item: FindroidItem) : HomeAction
+    data class OnItemClick(val item: FindroidItem, val row: HomeRow? = null) : HomeAction
+
+    data class OnViewDetails(val item: FindroidItem) : HomeAction
 
     data class OnLibraryClick(val library: FindroidCollection) : HomeAction
 
@@ -18,4 +20,11 @@ sealed interface HomeAction {
     data object OnSettingsClick : HomeAction
 
     data object OnManageServers : HomeAction
+}
+
+enum class HomeRow {
+    Suggestions,
+    Resume,
+    NextUp,
+    Latest,
 }

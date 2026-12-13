@@ -203,6 +203,18 @@ constructor(
                                             ),
                                     ),
                                     PreferenceGroup(
+                                        preferences =
+                                            listOf(
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.show_user_picker_on_startup,
+                                                    supportedDeviceTypes = listOf(DeviceType.TV),
+                                                    backendPreference =
+                                                        appPreferences.showUserPickerOnStartup,
+                                                ),
+                                            ),
+                                    ),
+                                    PreferenceGroup(
                                         nameStringResource = R.string.home,
                                         preferences =
                                             listOf(

@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Carousel
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.rememberCarouselState
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovies
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
 import dev.jdtech.jellyfin.models.FindroidItem
@@ -24,14 +25,20 @@ fun HomeCarousel(
     onAction: (HomeAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val carouselState = rememberCarouselState()
     Carousel(
         itemCount = items.size,
+        carouselState = carouselState,
         modifier = modifier.height(300.dp).fillMaxWidth(),
         contentTransformEndToStart = fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000))),
         contentTransformStartToEnd = fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000))),
     ) { itemIndex ->
         val item = items[itemIndex]
-        HomeCarouselItem(item = item, onAction = onAction)
+        HomeCarouselItem(
+            item = item,
+            onAction = onAction,
+            pauseAutoScroll = { carouselState.pauseAutoScroll(itemIndex) },
+        )
     }
 }
 

@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.player.local.domain
 import dev.jdtech.jellyfin.models.PlaybackTrackReport
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -39,6 +40,33 @@ class PlaybackCompletionCoordinatorTest {
         coordinator.confirmReported(first.stopReport!!)
 
         assertEquals(second.stopReport, coordinator.releaseStopReport(itemId, 1000L, 1000L))
+    }
+
+    @Test
+    fun `natural completion with unavailable timing still closes the admitted item`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.claimTerminalCompletion(UUID(0, 1), -1, -1)?.stopReport
+        assertNotNull(report)
+        assertNull(report?.positionTicks)
+        assertNull(report?.playedPercentage)
+    }
+
+    @Test
+    fun `release closes an admitted item with unknown duration without inventing completion`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.releaseStopReport(UUID(0, 1), 500L, -1L)
+        assertNotNull(report)
+        assertEquals(5_000_000L, report?.positionTicks)
+        assertNull(report?.playedPercentage)
+    }
+
+    @Test
+    fun `release with unavailable position omits progress and completion`() {
+        val coordinator = PlaybackCompletionCoordinator()
+        val report = coordinator.releaseStopReport(UUID(0, 1), -1L, -1L)
+        assertNotNull(report)
+        assertNull(report?.positionTicks)
+        assertNull(report?.playedPercentage)
     }
 
     @Test

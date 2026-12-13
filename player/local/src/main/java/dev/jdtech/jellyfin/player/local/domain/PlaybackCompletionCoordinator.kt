@@ -5,8 +5,8 @@ import java.util.UUID
 
 internal data class PlaybackStopReport(
     val itemId: UUID,
-    val positionTicks: Long,
-    val playedPercentage: Int,
+    val positionTicks: Long?,
+    val playedPercentage: Int?,
     val trackReport: PlaybackTrackReport? = null,
 )
 
@@ -39,13 +39,13 @@ internal class PlaybackCompletionCoordinator(
                 when {
                     durationMs > 0L -> durationMs
                     positionMs >= 0L -> positionMs
-                    else -> return@let null
+                    else -> null
                 }
             PlaybackStopReport(
                 itemId = it,
-                positionTicks = completedPositionMs * TICKS_PER_MILLISECOND,
-                playedPercentage = 100,
                 trackReport = currentTracks(it),
+                positionTicks = completedPositionMs?.times(TICKS_PER_MILLISECOND),
+                playedPercentage = completedPositionMs?.let { 100 },
             )
         }
 
@@ -56,24 +56,24 @@ internal class PlaybackCompletionCoordinator(
         if (report === terminalStopReport) terminalStopReported = true
     }
 
-    fun releaseStopReport(
-        itemId: UUID?,
-        positionMs: Long,
-        durationMs: Long,
-    ): PlaybackStopReport? {
+    fun releaseStopReport(itemId: UUID?, positionMs: Long, durationMs: Long): PlaybackStopReport? {
         terminalStopReport?.let {
             return it.takeUnless { terminalStopReported }
         }
-        if (terminalCompletionClaimed || itemId == null || positionMs < 0L || durationMs <= 0L) {
+        if (terminalCompletionClaimed || itemId == null) {
             return null
         }
 
         return PlaybackStopReport(
             itemId = itemId,
-            positionTicks = positionMs * TICKS_PER_MILLISECOND,
-            playedPercentage =
-                ((positionMs * 100L) / durationMs).coerceIn(MIN_PERCENTAGE, MAX_PERCENTAGE).toInt(),
             trackReport = currentTracks(itemId),
+            positionTicks = positionMs.takeIf { it >= 0 }?.times(TICKS_PER_MILLISECOND),
+            playedPercentage =
+                if (positionMs >= 0 && durationMs > 0) {
+                    ((positionMs * 100L) / durationMs)
+                        .coerceIn(MIN_PERCENTAGE, MAX_PERCENTAGE)
+                        .toInt()
+                } else null,
         )
     }
 

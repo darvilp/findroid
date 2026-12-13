@@ -10,10 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -21,6 +18,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.film.presentation.home.HomeRow
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.HomeSection
 import dev.jdtech.jellyfin.presentation.theme.spacings
@@ -61,64 +59,65 @@ internal fun HomeSection(
 }
 
 @Composable
-private fun HomeSectionItem(
+internal fun HomeSectionItem(
     item: FindroidItem,
     onAction: (HomeAction) -> Unit,
     row: HomeRow,
     fallbackFocusRequester: FocusRequester?,
+    direction: Direction = Direction.HORIZONTAL,
 ) {
     val itemFocusRequester = remember { FocusRequester() }
     val focusRequester = fallbackFocusRequester ?: itemFocusRequester
     val playedAction = row.playedActionFor(item)
-    var showActions by remember { mutableStateOf(false) }
-    var restoreFocusOnDismiss by remember { mutableStateOf(false) }
+    val detailsTarget = homeDetailsTarget(item)
+    val actions = remember(item.id) { HomeActionsState() }
 
-    LaunchedEffect(showActions) {
-        if (!showActions && restoreFocusOnDismiss) {
+    LaunchedEffect(actions.visible) {
+        if (actions.takeFocusRestoration()) {
             focusRequester.requestFocus()
-            restoreFocusOnDismiss = false
         }
     }
 
     ItemCard(
         item = item,
-        direction = Direction.HORIZONTAL,
-        onClick = { onAction(HomeAction.OnItemClick(it)) },
+        direction = direction,
+        showSeriesName = row == HomeRow.Latest,
+        onClick = { onAction(HomeAction.OnItemClick(it, row)) },
         onLongClick =
-            if (playedAction != null) {
-                {
-                    restoreFocusOnDismiss = true
-                    showActions = true
-                }
+            if (playedAction != null || detailsTarget != null) {
+                { actions.open() }
             } else {
                 null
             },
         surfaceModifier = Modifier.focusRequester(focusRequester),
     )
 
-    if (showActions && playedAction != null) {
+    if (actions.visible) {
         HomeItemActionsDialog(
             item = item,
-            onMarkAsPlayed = {
-                showActions = false
-                onAction(playedAction)
-            },
-            onDismissRequest = { showActions = false },
+            onMarkAsPlayed =
+                playedAction?.let { action ->
+                    {
+                        actions.dismiss()
+                        onAction(action)
+                    }
+                },
+            onViewDetails =
+                detailsTarget?.let {
+                    {
+                        actions.selectAction()
+                        onAction(HomeAction.OnViewDetails(item))
+                    }
+                },
+            onDismissRequest = { actions.dismiss() },
         )
     }
 }
 
-internal enum class HomeRow {
-    Suggestions,
-    Resume,
-    NextUp,
-    Latest;
-
-    fun playedActionFor(item: FindroidItem): HomeAction.MarkAsPlayed? =
-        when (this) {
-            Resume,
-            NextUp -> HomeAction.MarkAsPlayed(item.id)
-            Suggestions,
-            Latest -> null
-        }
-}
+internal fun HomeRow.playedActionFor(item: FindroidItem): HomeAction.MarkAsPlayed? =
+    when (this) {
+        HomeRow.Resume,
+        HomeRow.NextUp -> HomeAction.MarkAsPlayed(item.id)
+        HomeRow.Suggestions,
+        HomeRow.Latest -> null
+    }

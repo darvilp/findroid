@@ -15,6 +15,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,22 +60,24 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) { viewModel.loadData() }
+    LaunchedEffect(state.sessionRevision) { viewModel.loadData() }
 
-    HomeScreenLayout(
-        state = state,
-        onAction = { action ->
-            when (action) {
-                is HomeAction.OnItemClick -> onItemClick(action.item)
-                is HomeAction.OnLibraryClick -> onLibraryClick(action.library)
-                is HomeAction.OnSearchClick -> onSearchClick()
-                is HomeAction.OnSettingsClick -> onSettingsClick()
-                is HomeAction.OnManageServers -> onManageServers()
-                else -> Unit
-            }
-            viewModel.onAction(action)
-        },
-    )
+    key(state.sessionRevision) {
+        HomeScreenLayout(
+            state = state,
+            onAction = { action ->
+                when (action) {
+                    is HomeAction.OnItemClick -> onItemClick(action.item)
+                    is HomeAction.OnLibraryClick -> onLibraryClick(action.library)
+                    is HomeAction.OnSearchClick -> onSearchClick()
+                    is HomeAction.OnSettingsClick -> onSettingsClick()
+                    is HomeAction.OnManageServers -> onManageServers()
+                    else -> Unit
+                }
+                viewModel.onAction(action)
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

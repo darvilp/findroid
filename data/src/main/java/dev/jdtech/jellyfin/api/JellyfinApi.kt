@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.api
 
 import android.content.Context
 import dev.jdtech.jellyfin.data.BuildConfig
+import dev.jdtech.jellyfin.repository.PlaybackReportingContext
 import dev.jdtech.jellyfin.settings.domain.Constants
 import java.util.UUID
 import kotlin.time.DurationUnit
@@ -59,6 +60,35 @@ class JellyfinApi(
                 ),
         )
     var userId: UUID? = null
+
+    private val sessionController = ApiSessionController { baseUrl, accessToken, userId ->
+        api.update(baseUrl = baseUrl, accessToken = accessToken)
+        this.userId = userId
+    }
+    val session = sessionController.session
+
+    /** Capture on Main, the same thread that owns session mutation and player admission. */
+    fun capturePlaybackReportingContext() =
+        PlaybackReportingContext(
+            userId = requireNotNull(userId),
+            source = api,
+            factory = jellyfin.options.apiClientFactory,
+            socketFactory = jellyfin.options.socketConnectionFactory,
+        )
+
+    /** Used only by the provider before exposing the singleton to consumers. */
+    fun initializeSession(baseUrl: String, accessToken: String?, userId: UUID?) {
+        sessionController.initialize(baseUrl, accessToken, userId)
+    }
+
+    /** Home publishes on Main too, so credential changes cannot split its revision check/write. */
+    suspend fun updateSession(baseUrl: String?, accessToken: String?, userId: UUID?) =
+        sessionController.updateServer(baseUrl, accessToken, userId)
+
+    suspend fun updateSessionUser(accessToken: String?, userId: UUID?) =
+        sessionController.updateUser(accessToken, userId)
+
+    suspend fun updateSessionAddress(baseUrl: String) = sessionController.updateAddress(baseUrl)
 
     val brandingApi = api.brandingApi
     val authenticationApi = api.authenticationApi
