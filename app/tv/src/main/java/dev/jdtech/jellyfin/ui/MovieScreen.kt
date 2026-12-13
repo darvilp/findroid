@@ -82,6 +82,7 @@ fun MovieScreen(
         onSelectAudio = trackSelectionViewModel::selectAudio,
         onSelectSubtitle = trackSelectionViewModel::selectSubtitle,
         onRetryTracks = { trackSelectionViewModel.load(movieId) },
+        onRetryMovie = { viewModel.loadMovie(movieId) },
         onAction = { action ->
             moviePlaybackRoute(
                     movieId = movieId,
@@ -101,6 +102,7 @@ private fun MovieScreenLayout(
     onSelectAudio: (Int?) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
     onRetryTracks: () -> Unit,
+    onRetryMovie: () -> Unit,
     onAction: (MovieAction) -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -341,7 +343,25 @@ private fun MovieScreenLayout(
             }
 
             LaunchedEffect(true) { focusRequester.requestFocus() }
-        } ?: run { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
+        }
+            ?: if (state.error != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.medium),
+                ) {
+                    Text(stringResource(CoreR.string.error_loading_data))
+                    Button(
+                        onClick = onRetryMovie,
+                        modifier = Modifier.focusRequester(focusRequester),
+                    ) {
+                        Text(stringResource(CoreR.string.retry))
+                    }
+                }
+                LaunchedEffect(state.error) { focusRequester.requestFocus() }
+            } else {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
     }
 }
 
@@ -355,6 +375,7 @@ private fun MovieScreenLayoutPreview() {
             onSelectAudio = {},
             onSelectSubtitle = {},
             onRetryTracks = {},
+            onRetryMovie = {},
             onAction = {},
         )
     }

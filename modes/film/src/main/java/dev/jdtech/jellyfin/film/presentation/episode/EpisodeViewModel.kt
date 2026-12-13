@@ -32,10 +32,11 @@ constructor(
 
     fun loadEpisode(episodeId: UUID) {
         this.episodeId = episodeId
+        _state.value = _state.value.copy(error = null)
         viewModelScope.launch {
             try {
                 val episode = repository.getEpisode(episodeId)
-                val videoMetadata = videoMetadataParser.parse(episode.sources.first())
+                val videoMetadata = videoMetadataParser.parse(episode)
                 val actors = getActors(episode)
                 val displayExtraInfo = appPreferences.getValue(appPreferences.displayExtraInfo)
                 _state.emit(

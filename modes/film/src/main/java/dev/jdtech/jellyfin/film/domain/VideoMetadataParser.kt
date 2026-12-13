@@ -3,7 +3,7 @@ package dev.jdtech.jellyfin.film.domain
 import dev.jdtech.jellyfin.models.AudioChannel
 import dev.jdtech.jellyfin.models.AudioCodec
 import dev.jdtech.jellyfin.models.DisplayProfile
-import dev.jdtech.jellyfin.models.FindroidSource
+import dev.jdtech.jellyfin.models.FindroidSources
 import dev.jdtech.jellyfin.models.Resolution
 import dev.jdtech.jellyfin.models.VideoCodec
 import dev.jdtech.jellyfin.models.VideoMetadata
@@ -13,7 +13,9 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.VideoRangeType
 
 object VideoMetadataParser {
-    suspend fun parse(source: FindroidSource): VideoMetadata {
+    suspend fun parse(item: FindroidSources): VideoMetadata? {
+        // Jellyfin can supply a playable source later through PlaybackInfo.
+        val source = item.sources.firstOrNull() ?: return null
         val videoTracks = mutableListOf<String>()
         val audioTracks = mutableListOf<String>()
         val subtitleTracks = mutableListOf<String>()

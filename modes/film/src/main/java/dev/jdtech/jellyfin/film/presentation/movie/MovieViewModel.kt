@@ -32,10 +32,11 @@ constructor(
 
     fun loadMovie(movieId: UUID) {
         this.movieId = movieId
+        _state.value = _state.value.copy(error = null)
         viewModelScope.launch {
             try {
                 val movie = repository.getMovie(movieId)
-                val videoMetadata = videoMetadataParser.parse(movie.sources.first())
+                val videoMetadata = videoMetadataParser.parse(movie)
                 val actors = getActors(movie)
                 val director = getDirector(movie)
                 val writers = getWriters(movie)
