@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.presentation.film.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +58,7 @@ fun PreplayTrackControls(
     onSelectAudio: (Int?) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
     onRetry: () -> Unit,
+    stacked: Boolean = false,
 ) {
     var selectorType by remember { mutableStateOf<SelectorType?>(null) }
     val choices = state.choices
@@ -68,8 +70,10 @@ fun PreplayTrackControls(
                 style = MaterialTheme.typography.labelMedium,
             )
         }
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE,
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
         ) {
             Button(
@@ -89,7 +93,7 @@ fun PreplayTrackControls(
                                 preferredLanguage = state.preferredAudioLanguage,
                             ),
                         ),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -118,7 +122,7 @@ fun PreplayTrackControls(
                                 )
                             },
                         ),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
