@@ -53,11 +53,11 @@ jobs:
         with:
           name: findroid-tv-release-assets
           path: |
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-armeabi-v7a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-arm64-v8a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86_64.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-universal.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-armeabi-v7a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-arm64-v8a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-x86.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-x86_64.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-universal.apk
             ${{ runner.temp }}/findroid-tv-assets/SHA256SUMS
             ${{ runner.temp }}/findroid-tv-assets/CERTIFICATE_SHA256
           if-no-files-found: error
@@ -112,9 +112,9 @@ jobs:
           prerelease: false
           body_path: docs/releases/${{ github.ref_name }}.md
           files: |
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-armeabi-v7a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-arm64-v8a.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-x86_64.apk
-            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.5-universal.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-armeabi-v7a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-arm64-v8a.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-x86.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-x86_64.apk
+            ${{ runner.temp }}/findroid-tv-assets/findroid-tv-1.2.1-atv.6-universal.apk
             ${{ runner.temp }}/findroid-tv-assets/SHA256SUMS

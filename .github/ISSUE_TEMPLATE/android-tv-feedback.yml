@@ -14,7 +14,7 @@ body:
     attributes:
       label: Findroid TV release version
       description: Enter the version shown in the release or app information.
-      placeholder: v1.2.1-atv.5
+      placeholder: v1.2.1-atv.6
     validations:
       required: true
 
