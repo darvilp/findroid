@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+
+private const val PENDING = "pendingUpdate"
 
 internal sealed interface UpdateState {
     data object Idle : UpdateState
@@ -41,6 +44,31 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
     private val _automatic = MutableStateFlow(preferences.getBoolean("automatic", true))
     val automatic = _automatic.asStateFlow()
     private var operation: Job? = null
+
+    init {
+        val saved = preferences.getString(PENDING, null)
+        if (saved != null) {
+            val pending = runCatching { Json.decodeFromString<PendingUpdate>(saved) }.getOrNull()
+            if (pending == null || pending.installed != BuildConfig.VERSION_NAME) {
+                preferences.edit { remove(PENDING) }
+            } else {
+                _state.value = UpdateState.Downloading(100)
+                operation = viewModelScope.launch {
+                    try {
+                        _state.value = UpdateState.Ready(updater.restore(pending))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        preferences.edit { remove(PENDING) }
+                        _state.value =
+                            UpdateState.Failed(
+                                (e as? UpdateFailure)?.problem ?: UpdateProblem.CACHE,
+                            )
+                    }
+                }
+            }
+        }
+    }
 
     fun toggleAutomatic() {
         _automatic.value = !_automatic.value
@@ -83,6 +111,15 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
                     updater.download(release) { percent ->
                         _state.update { if (job.isActive) UpdateState.Downloading(percent) else it }
                     }
+                val pending =
+                    PendingUpdate(
+                        BuildConfig.VERSION_NAME,
+                        release.name,
+                        apk.name,
+                        release.size,
+                        release.sha256,
+                    )
+                preferences.edit { putString(PENDING, Json.encodeToString(pending)) }
                 _state.value = UpdateState.Ready(apk)
             } catch (e: CancellationException) {
                 throw e
@@ -103,6 +140,7 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
                 installSession(getApplication(), ready.apk).collect { prompt ->
                     _state.value = installing.copy(confirmation = prompt)
                 }
+                preferences.edit { remove(PENDING) }
                 _state.value = UpdateState.Idle
             } catch (e: CancellationException) {
                 throw e
@@ -130,6 +168,7 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
 
     fun dismiss() {
         operation?.cancel()
+        preferences.edit { remove(PENDING) }
         _state.value = UpdateState.Idle
     }
 }

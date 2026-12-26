@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 internal enum class UpdateProblem(@StringRes val message: Int) {
     CHECK(R.string.tv_updates_check_failed),
     DOWNLOAD(R.string.tv_updates_download_failed),
+    CACHE(R.string.tv_updates_cache_failed),
     SAVE(R.string.tv_updates_save_failed),
     SIZE(R.string.tv_updates_bad_size),
     CHECKSUM(R.string.tv_updates_bad_checksum),

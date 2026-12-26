@@ -7,6 +7,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -121,6 +122,39 @@ class TvReleaseTest {
             }
         } finally {
             target.delete()
+        }
+    }
+
+    @Test
+    fun rechecksCachedApkAfterProcessRestart() {
+        val file = File.createTempFile("findroid-", ".apk")
+        val directory = file.parentFile!!
+        try {
+            val saved =
+                PendingUpdate(
+                    installed,
+                    check(release())!!.name,
+                    file.name,
+                    bytes.size.toLong(),
+                    digest,
+                )
+            val restored = Json.decodeFromString<PendingUpdate>(Json.encodeToString(saved))
+            file.writeBytes(bytes)
+            assertEquals(file, restored.verifiedFile(directory))
+            fun failure(pending: PendingUpdate = restored) =
+                assertThrows(UpdateFailure::class.java) { pending.verifiedFile(directory) }.problem
+            assertEquals(
+                UpdateProblem.CACHE,
+                failure(saved.copy(fileName = "findroid-x/../" + file.name)),
+            )
+            file.writeBytes(bytes + 0.toByte())
+            assertEquals(UpdateProblem.SIZE, failure())
+            file.writeBytes(ByteArray(bytes.size))
+            assertEquals(UpdateProblem.CHECKSUM, failure())
+            file.delete()
+            assertEquals(UpdateProblem.CACHE, failure())
+        } finally {
+            file.delete()
         }
     }
 

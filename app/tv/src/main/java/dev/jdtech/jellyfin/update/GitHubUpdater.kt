@@ -14,6 +14,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -43,6 +44,46 @@ internal fun copyVerifiedApk(
     }
     if (total != release.size) throw UpdateFailure(UpdateProblem.SIZE)
     if (digest.digest().toHexString() != release.sha256) throw UpdateFailure(UpdateProblem.CHECKSUM)
+}
+
+// Android can kill the app when "Install unknown apps" changes. A cache entry
+// is only a hint. Check its bytes and identity again before enabling either installer.
+@Serializable
+internal data class PendingUpdate(
+    val installed: String,
+    val name: String,
+    val fileName: String,
+    val size: Long,
+    val sha256: String,
+) {
+    fun verifiedFile(directory: File): File {
+        if (
+            !fileName.startsWith("findroid-") ||
+                !fileName.endsWith(".apk") ||
+                File(fileName).name != fileName
+        )
+            throw UpdateFailure(UpdateProblem.CACHE)
+        val file = File(directory, fileName)
+        if (!file.isFile) throw UpdateFailure(UpdateProblem.CACHE)
+        if (size !in 1..MAX_APK_BYTES || file.length() != size)
+            throw UpdateFailure(UpdateProblem.SIZE)
+        val digest = MessageDigest.getInstance("SHA-256")
+        updateStep(UpdateProblem.CACHE) {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+        }
+        if (digest.digest().toHexString() != sha256) {
+            file.delete()
+            throw UpdateFailure(UpdateProblem.CHECKSUM)
+        }
+        return file
+    }
 }
 
 internal data class ApkIdentity(
@@ -127,12 +168,38 @@ internal class GitHubUpdater(private val context: Context) {
             findTvUpdate(body.toString(), installedName, Build.SUPPORTED_ABIS.toList())
         }
 
+    private val directory
+        get() = File(context.cacheDir, "tv-updates")
+
+    suspend fun restore(pending: PendingUpdate): File =
+        withContext(Dispatchers.IO) {
+            val file = pending.verifiedFile(directory)
+            verifyIdentity(file, pending.name)
+            file
+        }
+
     @Suppress("DEPRECATION")
+    private fun verifyIdentity(file: File, name: String) {
+        val pm = context.packageManager
+        val installed =
+            updateStep(UpdateProblem.INSTALLED) {
+                pm.getPackageInfo(
+                        context.packageName,
+                        PackageManager.GET_SIGNING_CERTIFICATES,
+                    )
+                    .identity()
+            }
+        val archive =
+            updateStep(UpdateProblem.ARCHIVE) {
+                requireNotNull(pm.getPackageArchiveInfo(file.path, ARCHIVE_FLAGS)).identity()
+            }
+        upgradeProblem(installed, archive, name)?.let { throw UpdateFailure(it) }
+    }
+
     suspend fun download(release: TvRelease, progress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
             val file =
                 updateStep(UpdateProblem.SAVE) {
-                    val directory = File(context.cacheDir, "tv-updates")
                     check(directory.mkdirs() || directory.isDirectory)
                     directory.listFiles()?.forEach { it.delete() }
                     File.createTempFile("findroid-", ".apk", directory)
@@ -141,21 +208,7 @@ internal class GitHubUpdater(private val context: Context) {
                 updateStep(UpdateProblem.DOWNLOAD) {
                     fetch(release.url) { copyVerifiedApk(it, file, release, progress) }
                 }
-                val pm = context.packageManager
-                val installed =
-                    updateStep(UpdateProblem.INSTALLED) {
-                        pm.getPackageInfo(
-                                context.packageName,
-                                PackageManager.GET_SIGNING_CERTIFICATES,
-                            )
-                            .identity()
-                    }
-                val archive =
-                    updateStep(UpdateProblem.ARCHIVE) {
-                        requireNotNull(pm.getPackageArchiveInfo(file.path, ARCHIVE_FLAGS))
-                            .identity()
-                    }
-                upgradeProblem(installed, archive, release.name)?.let { throw UpdateFailure(it) }
+                verifyIdentity(file, release.name)
                 file
             } catch (e: Exception) {
                 file.delete()

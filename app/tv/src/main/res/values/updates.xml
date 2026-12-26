@@ -15,6 +15,7 @@
     <string name="tv_updates_install">Install</string>
     <string name="tv_updates_check_failed">Could not check GitHub for updates. Try again later.</string>
     <string name="tv_updates_download_failed">The download was interrupted. Check your connection and try again.</string>
+    <string name="tv_updates_cache_failed">The saved update is unavailable. Check for updates to download it again.</string>
     <string name="tv_updates_save_failed">Could not save the APK. Check free storage and try again.</string>
     <string name="tv_updates_bad_size">The APK size does not match the release. Download it again.</string>
     <string name="tv_updates_bad_checksum">The APK failed the SHA-256 checksum check. The file was discarded.</string>
