@@ -28,18 +28,21 @@ internal fun copyVerifiedApk(
     val digest = MessageDigest.getInstance("SHA-256")
     var total = 0L
     val buffer = ByteArray(64 * 1024)
-    target.outputStream().buffered().use { output ->
-        while (true) {
-            val count = input.read(buffer)
-            if (count == -1) break
-            total += count
-            require(total <= release.size)
-            digest.update(buffer, 0, count)
-            output.write(buffer, 0, count)
-            progress((100 * total / release.size).toInt())
+    updateStep(UpdateProblem.SAVE) {
+        target.outputStream().buffered().use { output ->
+            while (true) {
+                val count = updateStep(UpdateProblem.DOWNLOAD) { input.read(buffer) }
+                if (count == -1) break
+                total += count
+                if (total > release.size) throw UpdateFailure(UpdateProblem.SIZE)
+                digest.update(buffer, 0, count)
+                output.write(buffer, 0, count)
+                progress((100 * total / release.size).toInt())
+            }
         }
     }
-    require(total == release.size && digest.digest().toHexString() == release.sha256)
+    if (total != release.size) throw UpdateFailure(UpdateProblem.SIZE)
+    if (digest.digest().toHexString() != release.sha256) throw UpdateFailure(UpdateProblem.CHECKSUM)
 }
 
 internal data class ApkIdentity(
@@ -57,13 +60,27 @@ private fun PackageInfo.identity() =
         signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet(),
     )
 
-internal fun validUpgrade(installed: ApkIdentity, candidate: ApkIdentity, expectedName: String) =
-    installed.packageName == TV_PACKAGE &&
-        candidate.packageName == installed.packageName &&
-        candidate.name == expectedName &&
-        candidate.code > installed.code &&
-        installed.signers.isNotEmpty() &&
-        installed.signers == candidate.signers
+internal fun upgradeProblem(
+    installed: ApkIdentity,
+    candidate: ApkIdentity,
+    expectedName: String,
+): UpdateProblem? =
+    when {
+        installed.packageName != TV_PACKAGE || candidate.packageName != installed.packageName ->
+            UpdateProblem.PACKAGE
+        candidate.name != expectedName -> UpdateProblem.VERSION
+        candidate.code <= installed.code -> UpdateProblem.NOT_NEWER
+        installed.signers.isEmpty() -> UpdateProblem.INSTALLED
+        candidate.signers.isEmpty() -> UpdateProblem.CERTIFICATE
+        installed.signers != candidate.signers -> UpdateProblem.SIGNER
+        else -> null
+    }
+
+// Some framework builds only collect archive certificates with GET_SIGNATURES.
+// Always compare the full set of current signers from SigningInfo, never legacy signatures.
+@Suppress("DEPRECATION")
+internal const val ARCHIVE_FLAGS =
+    PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
 
 /** Isolated from Jellyfin credentials, cookies and user-configured server connections. */
 internal class GitHubUpdater(private val context: Context) {
@@ -113,24 +130,32 @@ internal class GitHubUpdater(private val context: Context) {
     @Suppress("DEPRECATION")
     suspend fun download(release: TvRelease, progress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
-            val directory = File(context.cacheDir, "tv-updates")
-            check(directory.mkdirs() || directory.isDirectory)
-            directory.listFiles()?.forEach { it.delete() }
-            val file = File.createTempFile("findroid-", ".apk", directory)
+            val file =
+                updateStep(UpdateProblem.SAVE) {
+                    val directory = File(context.cacheDir, "tv-updates")
+                    check(directory.mkdirs() || directory.isDirectory)
+                    directory.listFiles()?.forEach { it.delete() }
+                    File.createTempFile("findroid-", ".apk", directory)
+                }
             try {
-                fetch(release.url) { copyVerifiedApk(it, file, release, progress) }
+                updateStep(UpdateProblem.DOWNLOAD) {
+                    fetch(release.url) { copyVerifiedApk(it, file, release, progress) }
+                }
                 val pm = context.packageManager
-                val flags = PackageManager.GET_SIGNING_CERTIFICATES
-                val installed = pm.getPackageInfo(context.packageName, flags).identity()
-                // Android 9 only collects APK certificates when GET_SIGNATURES is also set.
-                // Always compare the current signers reported by SigningInfo.
-                val archiveFlags =
-                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P)
-                        flags or PackageManager.GET_SIGNATURES
-                    else flags
+                val installed =
+                    updateStep(UpdateProblem.INSTALLED) {
+                        pm.getPackageInfo(
+                                context.packageName,
+                                PackageManager.GET_SIGNING_CERTIFICATES,
+                            )
+                            .identity()
+                    }
                 val archive =
-                    requireNotNull(pm.getPackageArchiveInfo(file.path, archiveFlags)).identity()
-                require(validUpgrade(installed, archive, release.name))
+                    updateStep(UpdateProblem.ARCHIVE) {
+                        requireNotNull(pm.getPackageArchiveInfo(file.path, ARCHIVE_FLAGS))
+                            .identity()
+                    }
+                upgradeProblem(installed, archive, release.name)?.let { throw UpdateFailure(it) }
                 file
             } catch (e: Exception) {
                 file.delete()

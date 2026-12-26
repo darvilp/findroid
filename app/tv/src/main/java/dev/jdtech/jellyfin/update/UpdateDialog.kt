@@ -1,5 +1,6 @@
 package dev.jdtech.jellyfin.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -82,8 +83,25 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
         val ready = current is UpdateState.Ready
         var allowed by remember { mutableStateOf(false) }
         LifecycleResumeEffect(ready) {
-            allowed = ready && context.packageManager.canRequestPackageInstalls()
+            allowed =
+                ready &&
+                    try {
+                        context.packageManager.canRequestPackageInstalls()
+                    } catch (_: SecurityException) {
+                        false
+                    }
             onPauseOrDispose {}
+        }
+        if (current is UpdateState.Installing && current.confirmation != null) {
+            LifecycleResumeEffect(current.confirmation) {
+                try {
+                    context.startActivity(current.confirmation)
+                    model.confirmationShown(current)
+                } catch (_: RuntimeException) {
+                    model.installFailed(UpdateProblem.SESSION)
+                }
+                onPauseOrDispose {}
+            }
         }
         LaunchedEffect(current::class) { focus.requestFocus() }
         Surface(shape = MaterialTheme.shapes.medium) {
@@ -103,14 +121,12 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
                             else stringResource(R.string.tv_updates_verify)
                         is UpdateState.Ready ->
                             stringResource(
-                                if (allowed) R.string.tv_updates_ready
-                                else R.string.tv_updates_permission,
+                                current.problem?.message
+                                    ?: if (allowed) R.string.tv_updates_ready
+                                    else R.string.tv_updates_permission,
                             )
-                        UpdateState.CheckFailed -> stringResource(R.string.tv_updates_check_failed)
-                        UpdateState.DownloadFailed ->
-                            stringResource(R.string.tv_updates_download_failed)
-                        UpdateState.InstallerUnavailable ->
-                            stringResource(R.string.tv_updates_unavailable)
+                        is UpdateState.Installing -> stringResource(R.string.tv_updates_installing)
+                        is UpdateState.Failed -> stringResource(current.problem.message)
                         UpdateState.Idle -> return@Column
                     }
                 Text(message, style = MaterialTheme.typography.titleMedium)
@@ -131,29 +147,24 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
                                     ),
                                 )
                             }
-                        is UpdateState.Ready ->
+                        is UpdateState.Ready -> {
                             Button(
                                 onClick = {
                                     try {
                                         if (allowed) {
+                                            // Keep the verified file available if the TV returns
+                                            // without installing.
                                             context.startActivity(
                                                 installIntent(context, current.apk),
                                             )
-                                            model.dismiss()
                                         } else {
-                                            context.startActivity(
-                                                Intent(
-                                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                                    Uri.fromParts(
-                                                        "package",
-                                                        context.packageName,
-                                                        null,
-                                                    ),
-                                                ),
-                                            )
+                                            openInstallSettings(context)
                                         }
                                     } catch (_: RuntimeException) {
-                                        model.installerUnavailable()
+                                        model.installFailed(
+                                            if (allowed) UpdateProblem.LAUNCH
+                                            else UpdateProblem.PERMISSION,
+                                        )
                                     }
                                 },
                                 modifier = Modifier.focusRequester(focus),
@@ -165,6 +176,12 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
                                     ),
                                 )
                             }
+                            if (allowed) {
+                                Button(onClick = model::installAnotherWay) {
+                                    Text(stringResource(R.string.tv_updates_alternate))
+                                }
+                            }
+                        }
                         else -> Unit
                     }
                     Button(
@@ -177,8 +194,9 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
                             when {
                                 current is UpdateState.Available || ready ->
                                     R.string.tv_updates_later
-                                downloading || current == UpdateState.Checking ->
-                                    android.R.string.cancel
+                                downloading ||
+                                    current is UpdateState.Installing ||
+                                    current == UpdateState.Checking -> android.R.string.cancel
                                 else -> android.R.string.ok
                             }
                         Text(stringResource(label))
@@ -208,6 +226,15 @@ private fun ReleaseNotes(notes: String) {
                 }
                 .focusable(),
     )
+}
+
+private fun openInstallSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+    try {
+        context.startActivity(intent.setData(Uri.fromParts("package", context.packageName, null)))
+    } catch (_: ActivityNotFoundException) {
+        context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+    }
 }
 
 private fun installIntent(context: Context, apk: File): Intent {

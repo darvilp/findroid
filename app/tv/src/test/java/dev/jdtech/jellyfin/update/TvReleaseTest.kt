@@ -1,7 +1,12 @@
 package dev.jdtech.jellyfin.update
 
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -92,11 +97,27 @@ class TvReleaseTest {
             copyVerifiedApk(bytes.inputStream(), target, next) { progress += it }
             assertEquals(100, progress.last())
             assertArrayEquals(bytes, target.readBytes())
-            for (bad in
-                listOf(bytes + 0.toByte(), bytes.drop(1).toByteArray(), ByteArray(bytes.size))) {
-                assertTrue(
-                    runCatching { copyVerifiedApk(bad.inputStream(), target, next) {} }.isFailure,
-                )
+            fun failure(input: InputStream) =
+                assertThrows(UpdateFailure::class.java) { copyVerifiedApk(input, target, next) {} }
+                    .problem
+            assertEquals(UpdateProblem.SIZE, failure((bytes + 0.toByte()).inputStream()))
+            assertEquals(UpdateProblem.SIZE, failure(bytes.drop(1).toByteArray().inputStream()))
+            assertEquals(UpdateProblem.CHECKSUM, failure(ByteArray(bytes.size).inputStream()))
+            assertEquals(
+                UpdateProblem.DOWNLOAD,
+                failure(
+                    object : InputStream() {
+                        override fun read(): Int = throw IOException()
+                    },
+                ),
+            )
+            val error =
+                assertThrows(UpdateFailure::class.java) {
+                    copyVerifiedApk(bytes.inputStream(), target.parentFile!!, next) {}
+                }
+            assertEquals(UpdateProblem.SAVE, error.problem)
+            assertThrows(CancellationException::class.java) {
+                copyVerifiedApk(bytes.inputStream(), target, next) { throw CancellationException() }
             }
         } finally {
             target.delete()
@@ -108,19 +129,47 @@ class TvReleaseTest {
         val current = ApkIdentity(TV_PACKAGE, installed, 35005, setOf("signer"))
         val next = current.copy(name = "1.2.1-atv.6", code = 35006)
         val name = requireNotNull(next.name)
-        assertTrue(validUpgrade(current, next, name))
-        for (bad in
-            listOf(
-                next.copy(packageName = "another.app"),
-                next.copy(name = "unknown"),
-                next.copy(code = 35005),
-                next.copy(code = 33004),
-                next.copy(signers = setOf("stranger")),
-                next.copy(signers = emptySet()),
-            )) assertFalse(validUpgrade(current, bad, name))
-        assertFalse(
-            validUpgrade(current.copy(signers = emptySet()), next.copy(signers = emptySet()), name),
+        assertNull(upgradeProblem(current, next, name))
+        fun problem(apk: ApkIdentity) = upgradeProblem(current, apk, name)
+        assertEquals(UpdateProblem.PACKAGE, problem(next.copy(packageName = "another.app")))
+        assertEquals(UpdateProblem.VERSION, problem(next.copy(name = "unknown")))
+        for (code in listOf(35005L, 33004L)) {
+            assertEquals(UpdateProblem.NOT_NEWER, problem(next.copy(code = code)))
+        }
+        assertEquals(UpdateProblem.SIGNER, problem(next.copy(signers = setOf("stranger"))))
+        assertEquals(UpdateProblem.SIGNER, problem(next.copy(signers = setOf("signer", "other"))))
+        assertEquals(UpdateProblem.CERTIFICATE, problem(next.copy(signers = emptySet())))
+        assertEquals(
+            UpdateProblem.INSTALLED,
+            upgradeProblem(current.copy(signers = emptySet()), next, name),
         )
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun collectsArchiveCertificatesOnOldAndNewFrameworks() {
+        assertTrue(ARCHIVE_FLAGS and PackageManager.GET_SIGNATURES != 0)
+        assertTrue(ARCHIVE_FLAGS and PackageManager.GET_SIGNING_CERTIFICATES != 0)
+    }
+
+    @Test
+    fun reportsAndroidInstallFailures() {
+        assertEquals(UpdateProblem.BLOCKED, installProblem(PackageInstaller.STATUS_FAILURE_BLOCKED))
+        assertEquals(UpdateProblem.STORAGE, installProblem(PackageInstaller.STATUS_FAILURE_STORAGE))
+        assertEquals(UpdateProblem.INVALID, installProblem(PackageInstaller.STATUS_FAILURE_INVALID))
+        assertEquals(
+            UpdateProblem.INCOMPATIBLE,
+            installProblem(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE),
+        )
+        assertEquals(
+            UpdateProblem.CONFLICT,
+            installProblem(PackageInstaller.STATUS_FAILURE_CONFLICT),
+        )
+        assertEquals(
+            UpdateProblem.CANCELLED,
+            installProblem(PackageInstaller.STATUS_FAILURE_ABORTED),
+        )
+        assertEquals(UpdateProblem.SESSION, installProblem(PackageInstaller.STATUS_FAILURE))
     }
 
     @Test

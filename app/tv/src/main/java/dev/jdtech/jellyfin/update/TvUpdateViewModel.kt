@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.update
 
 import android.app.Application
+import android.content.Intent
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,13 +26,11 @@ internal sealed interface UpdateState {
 
     data class Downloading(val percent: Int) : UpdateState
 
-    data class Ready(val apk: File) : UpdateState
+    data class Ready(val apk: File, val problem: UpdateProblem? = null) : UpdateState
 
-    data object CheckFailed : UpdateState
+    data class Installing(val apk: File, val confirmation: Intent? = null) : UpdateState
 
-    data object DownloadFailed : UpdateState
-
-    data object InstallerUnavailable : UpdateState
+    data class Failed(val problem: UpdateProblem) : UpdateState
 }
 
 internal class TvUpdateViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,7 +68,7 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (manual) _state.value = UpdateState.CheckFailed
+                if (manual) _state.value = UpdateState.Failed(UpdateProblem.CHECK)
             }
         }
     }
@@ -87,14 +86,46 @@ internal class TvUpdateViewModel(application: Application) : AndroidViewModel(ap
                 _state.value = UpdateState.Ready(apk)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: UpdateFailure) {
+                _state.value = UpdateState.Failed(e.problem)
             } catch (_: Exception) {
-                _state.value = UpdateState.DownloadFailed
+                _state.value = UpdateState.Failed(UpdateProblem.DOWNLOAD)
             }
         }
     }
 
-    fun installerUnavailable() {
-        _state.value = UpdateState.InstallerUnavailable
+    fun installAnotherWay() {
+        val ready = _state.value as? UpdateState.Ready ?: return
+        val installing = UpdateState.Installing(ready.apk)
+        _state.value = installing
+        operation = viewModelScope.launch {
+            try {
+                installSession(getApplication(), ready.apk).collect { prompt ->
+                    _state.value = installing.copy(confirmation = prompt)
+                }
+                _state.value = UpdateState.Idle
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value =
+                    ready.copy(problem = (e as? UpdateFailure)?.problem ?: UpdateProblem.SESSION)
+            }
+        }
+    }
+
+    fun confirmationShown(current: UpdateState.Installing) {
+        _state.compareAndSet(current, current.copy(confirmation = null))
+    }
+
+    fun installFailed(problem: UpdateProblem) {
+        val apk =
+            when (val current = _state.value) {
+                is UpdateState.Ready -> current.apk
+                is UpdateState.Installing -> current.apk
+                else -> return
+            }
+        operation?.cancel()
+        _state.value = UpdateState.Ready(apk, problem)
     }
 
     fun dismiss() {
