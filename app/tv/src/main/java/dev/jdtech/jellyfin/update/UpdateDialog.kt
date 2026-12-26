@@ -7,8 +7,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -77,7 +79,7 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
     val current = state
     if (current == UpdateState.Idle) return
     val context = LocalContext.current
-    Dialog(onDismissRequest = model::dismiss) {
+    UpdateWindow(onDismissRequest = model::dismiss) {
         val focus = remember { FocusRequester() }
         val downloading = current is UpdateState.Downloading
         val ready = current is UpdateState.Ready
@@ -204,6 +206,15 @@ internal fun UpdateDialog(model: TvUpdateViewModel) {
                 }
             }
         }
+    }
+}
+
+// Resizing a visible dialog between update steps can stall SurfaceFlinger on Android TV 9.
+// Keep the window stable while the card inside it grows or shrinks.
+@Composable
+private fun UpdateWindow(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     }
 }
 
