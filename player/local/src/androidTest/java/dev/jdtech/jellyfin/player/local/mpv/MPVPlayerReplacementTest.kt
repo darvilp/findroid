@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.player.local.mpv
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
