@@ -38,14 +38,12 @@ import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceOptionsDto
-import org.jellyfin.sdk.model.api.DeviceProfile
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlayMethod
-import org.jellyfin.sdk.model.api.PlaybackInfoDto
 import org.jellyfin.sdk.model.api.PlaybackOrder
 import org.jellyfin.sdk.model.api.PlaybackProgressInfo
 import org.jellyfin.sdk.model.api.PlaybackStartInfo
@@ -53,8 +51,6 @@ import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.PublicSystemInfo
 import org.jellyfin.sdk.model.api.RepeatMode
 import org.jellyfin.sdk.model.api.SortOrder as ItemSortOrder
-import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
-import org.jellyfin.sdk.model.api.SubtitleProfile
 import org.jellyfin.sdk.model.api.UserConfiguration
 import timber.log.Timber
 
@@ -69,7 +65,11 @@ class JellyfinRepositoryImpl(
 
     override suspend fun getUserViews(): List<BaseItemDto> =
         withContext(Dispatchers.IO) {
-            jellyfinApi.userViewApi.getUserViews(jellyfinApi.userId!!).content.items
+            jellyfinApi.userViewApi
+                .getUserViews(userId = jellyfinApi.userId!!, includeExternalContent = true)
+                .content
+                .items
+                .distinctBy { it.id }
         }
 
     override suspend fun getEpisode(itemId: UUID): FindroidEpisode =
@@ -106,9 +106,8 @@ class JellyfinRepositoryImpl(
 
     override suspend fun getLibraries(): List<FindroidCollection> =
         withContext(Dispatchers.IO) {
-            jellyfinApi.libraryApi.getItems(jellyfinApi.userId!!).content.items.mapNotNull {
-                it.toFindroidCollection(this@JellyfinRepositoryImpl)
-            }
+            // UserViews applies the viewer's permissions, hidden libraries and display order.
+            getUserViews().mapNotNull { it.toFindroidCollection(this@JellyfinRepositoryImpl) }
         }
 
     override suspend fun getItem(itemId: UUID): FindroidItem? =
@@ -311,43 +310,35 @@ class JellyfinRepositoryImpl(
         itemId: UUID,
         includePath: Boolean,
         initialTrackSelection: InitialTrackSelection?,
+        isChannelItem: Boolean,
     ): List<FindroidSource> =
         withContext(Dispatchers.IO) {
             val sources = mutableListOf<FindroidSource>()
-            sources.addAll(
+            val channelPlayback = isChannelItem && includePath
+            val baseUrl = getBaseUrl()
+            val info =
                 jellyfinApi.mediaInfoApi
                     .getPostedPlaybackInfo(
                         itemId,
-                        PlaybackInfoDto(
+                        playbackRequest(
                             userId = jellyfinApi.userId!!,
-                            mediaSourceId = initialTrackSelection?.mediaSourceId,
-                            audioStreamIndex = initialTrackSelection?.audioStreamIndex,
-                            subtitleStreamIndex = initialTrackSelection?.subtitleStreamIndex,
-                            deviceProfile =
-                                DeviceProfile(
-                                    name = "Direct play all",
-                                    maxStaticBitrate = 1_000_000_000,
-                                    maxStreamingBitrate = 1_000_000_000,
-                                    codecProfiles = emptyList(),
-                                    containerProfiles = emptyList(),
-                                    directPlayProfiles = emptyList(),
-                                    transcodingProfiles = emptyList(),
-                                    subtitleProfiles =
-                                        listOf(
-                                            SubtitleProfile("srt", SubtitleDeliveryMethod.EXTERNAL),
-                                            SubtitleProfile("ass", SubtitleDeliveryMethod.EXTERNAL),
-                                        ),
-                                ),
-                            maxStreamingBitrate = 1_000_000_000,
-                            enableDirectPlay = true,
-                            enableDirectStream = false,
-                            enableTranscoding = false,
+                            selection = initialTrackSelection,
+                            channelPlayback = channelPlayback,
                         ),
                     )
                     .content
-                    .mediaSources
-                    .map { it.toFindroidSource(this@JellyfinRepositoryImpl, itemId, includePath) },
-            )
+            for (source in info.mediaSources) {
+                val mapped =
+                    source.toFindroidSource(this@JellyfinRepositoryImpl, itemId, includePath)
+                if (channelPlayback && source.requiresChannelStream()) {
+                    // The provider URL may only be reachable by the server. Respect its play
+                    // policy.
+                    val url = source.channelStreamUrl(baseUrl) ?: continue
+                    sources.add(mapped.copy(path = url, transcodeSessionId = info.playSessionId))
+                } else {
+                    sources.add(mapped)
+                }
+            }
             sources.addAll(database.getSources(itemId).map { it.toFindroidSource(database) })
             sources
         }
@@ -445,12 +436,13 @@ class JellyfinRepositoryImpl(
                 PlaybackStartInfo(
                     itemId = itemId,
                     mediaSourceId = trackReport?.mediaSourceId,
+                    playSessionId = trackReport?.transcodeSessionId,
                     audioStreamIndex = trackReport?.audioStreamIndex,
                     subtitleStreamIndex = trackReport?.subtitleStreamIndex,
                     canSeek = true,
                     isPaused = isPaused,
                     isMuted = false,
-                    playMethod = PlayMethod.DIRECT_PLAY,
+                    playMethod = trackReport.playMethod,
                     repeatMode = RepeatMode.REPEAT_NONE,
                     playbackOrder = PlaybackOrder.DEFAULT,
                 ),
@@ -473,6 +465,7 @@ class JellyfinRepositoryImpl(
                     PlaybackStopInfo(
                         itemId = itemId,
                         mediaSourceId = trackReport?.mediaSourceId,
+                        playSessionId = trackReport?.transcodeSessionId,
                         positionTicks = positionTicks,
                         failed = false,
                     ),
@@ -498,12 +491,13 @@ class JellyfinRepositoryImpl(
                     PlaybackProgressInfo(
                         itemId = itemId,
                         mediaSourceId = trackReport?.mediaSourceId,
+                        playSessionId = trackReport?.transcodeSessionId,
                         audioStreamIndex = trackReport?.audioStreamIndex,
                         subtitleStreamIndex = trackReport?.subtitleStreamIndex,
                         canSeek = true,
                         isPaused = isPaused,
                         isMuted = false,
-                        playMethod = PlayMethod.DIRECT_PLAY,
+                        playMethod = trackReport.playMethod,
                         repeatMode = RepeatMode.REPEAT_NONE,
                         playbackOrder = PlaybackOrder.DEFAULT,
                         positionTicks = positionTicks,
@@ -595,3 +589,6 @@ class JellyfinRepositoryImpl(
         return jellyfinApi.userId!!
     }
 }
+
+private val PlaybackTrackReport?.playMethod: PlayMethod
+    get() = if (this?.transcodeSessionId != null) PlayMethod.TRANSCODE else PlayMethod.DIRECT_PLAY

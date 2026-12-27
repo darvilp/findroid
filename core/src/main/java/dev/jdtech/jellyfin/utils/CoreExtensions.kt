@@ -5,9 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.res.Resources
 import android.util.Base64
-import dev.jdtech.jellyfin.models.CollectionType
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.View
+import dev.jdtech.jellyfin.models.libraryType
 import java.nio.charset.StandardCharsets
 import java.text.DateFormat
 import java.time.ZoneOffset
@@ -22,7 +22,7 @@ fun BaseItemDto.toView(items: List<FindroidItem>): View {
         id = id,
         name = name ?: "",
         items = items,
-        type = CollectionType.fromString(collectionType?.serialName),
+        type = libraryType,
     )
 }
 

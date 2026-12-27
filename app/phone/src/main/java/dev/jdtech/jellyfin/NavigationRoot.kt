@@ -475,7 +475,8 @@ private fun EntryProviderScope<NavKey>.mainEntries(
             libraryId = UUID.fromString(key.libraryId),
             libraryName = key.libraryName,
             libraryType = key.libraryType,
-            onItemClick = resumedAction { item -> navigateToItem(navigator, item) },
+            onItemClick =
+                resumedAction { item -> navigateToItem(navigator, item, key.libraryType) },
             navigateBack = dropUnlessResumed { navigator.goBack() },
         )
     }
@@ -593,7 +594,11 @@ private fun EntryProviderScope<NavKey>.mainEntries(
     entry<AboutRoute> { AboutScreen(navigateBack = dropUnlessResumed { navigator.goBack() }) }
 }
 
-private fun navigateToItem(navigator: Navigator, item: FindroidItem) {
+private fun navigateToItem(
+    navigator: Navigator,
+    item: FindroidItem,
+    parentType: CollectionType? = null,
+) {
     when (item) {
         is FindroidBoxSet ->
             navigator.navigate(
@@ -616,7 +621,9 @@ private fun navigateToItem(navigator: Navigator, item: FindroidItem) {
                 LibraryRoute(
                     libraryId = item.id.toString(),
                     libraryName = item.name,
-                    libraryType = CollectionType.Folders,
+                    libraryType =
+                        if (parentType == CollectionType.Channel) CollectionType.Channel
+                        else CollectionType.Folders,
                 ),
             )
         else -> Unit

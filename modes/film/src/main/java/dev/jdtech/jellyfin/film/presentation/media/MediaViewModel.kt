@@ -3,36 +3,57 @@ package dev.jdtech.jellyfin.film.presentation.media
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.jdtech.jellyfin.api.ApiSession
+import dev.jdtech.jellyfin.api.JellyfinApi
+import dev.jdtech.jellyfin.models.FindroidCollection
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 
 @HiltViewModel
-class MediaViewModel @Inject constructor(private val repository: JellyfinRepository) : ViewModel() {
-    private val _state = MutableStateFlow(MediaState())
-    val state = _state.asStateFlow()
-
-    fun loadData() {
-        viewModelScope.launch {
-            _state.emit(_state.value.copy(isLoading = true, error = null))
-            try {
-                val libraries = repository.getLibraries()
-                _state.emit(_state.value.copy(libraries = libraries))
-            } catch (e: Exception) {
-                _state.emit(_state.value.copy(error = e))
-            }
-            _state.emit(_state.value.copy(isLoading = false))
-        }
-    }
+class MediaViewModel @Inject constructor(repository: JellyfinRepository, api: JellyfinApi) :
+    ViewModel() {
+    private val retry = MutableStateFlow(0)
+    val state =
+        libraryStates(api.session, retry, repository::getLibraries)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
+                MediaState(),
+            )
 
     fun onAction(action: MediaAction) {
-        when (action) {
-            is MediaAction.OnRetryClick -> {
-                loadData()
-            }
-            else -> Unit
-        }
+        if (action is MediaAction.OnRetryClick) retry.value++
     }
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun libraryStates(
+    session: StateFlow<ApiSession>,
+    retry: Flow<Int>,
+    getLibraries: suspend () -> List<FindroidCollection>,
+): Flow<MediaState> =
+    session
+        .combine(retry) { current, _ -> current }
+        .transformLatest { current ->
+            // Never keep another viewer's libraries visible while loading or after an error.
+            emit(MediaState(isLoading = current.authenticated))
+            if (!current.authenticated) return@transformLatest
+            val result =
+                try {
+                    MediaState(libraries = getLibraries())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    MediaState(error = e)
+                }
+            if (current == session.value) emit(result)
+        }

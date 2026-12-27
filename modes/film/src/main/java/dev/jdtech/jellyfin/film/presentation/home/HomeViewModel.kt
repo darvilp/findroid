@@ -12,6 +12,7 @@ import dev.jdtech.jellyfin.models.HomeItem
 import dev.jdtech.jellyfin.models.HomeSection
 import dev.jdtech.jellyfin.models.Server
 import dev.jdtech.jellyfin.models.UiText
+import dev.jdtech.jellyfin.models.libraryType
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.utils.toView
@@ -216,14 +217,21 @@ internal class RepositoryHomeDataSource(
             if (appPreferences.getValue(appPreferences.homeLatest)) {
                 repository
                     .getUserViews()
-                    .filter { view ->
-                        CollectionType.fromString(view.collectionType?.serialName) in
-                            CollectionType.supported
+                    .filter { it.libraryType in CollectionType.supported }
+                    .mapNotNull { view ->
+                        val latest =
+                            try {
+                                repository.getLatestMedia(view.id)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // Some channels support browsing but have no Latest endpoint.
+                                if (view.libraryType != CollectionType.Channel) throw e
+                                Timber.w(e, "Unable to load latest channel items")
+                                return@mapNotNull null
+                            }
+                        if (latest.isEmpty()) null else HomeItem.ViewItem(view.toView(latest))
                     }
-                    .map { view -> view to repository.getLatestMedia(view.id) }
-                    .filter { (_, latest) -> latest.isNotEmpty() }
-                    .map { (view, latest) -> view.toView(latest) }
-                    .map { HomeItem.ViewItem(it) }
             } else {
                 emptyList()
             }

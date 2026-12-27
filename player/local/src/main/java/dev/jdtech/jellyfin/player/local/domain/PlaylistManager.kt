@@ -212,7 +212,12 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 subtitleTracks.isNotEmpty() -> InitialTrackSelection.SUBTITLE_OFF
                 else -> item.initialSubtitleStreamIndex ?: item.defaultSubtitleStreamIndex
             }
-        return PlaybackTrackReport(item.mediaSourceId, audioIndex, subtitleIndex)
+        return PlaybackTrackReport(
+            item.mediaSourceId,
+            audioIndex,
+            subtitleIndex,
+            item.transcodeSessionId,
+        )
     }
 
     suspend fun rebuildPlayerItem(itemId: UUID): PlayerItem? {
@@ -305,6 +310,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 itemId = id,
                 includePath = true,
                 initialTrackSelection = candidateSelection,
+                isChannelItem = isChannelItem,
             )
         currentCoroutineContext().ensureActive()
         val resolved =
@@ -381,6 +387,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             itemId = id,
             mediaSourceId = mediaSource.id,
             mediaSourceUri = mediaSource.path,
+            transcodeSessionId = mediaSource.transcodeSessionId,
             playbackPosition = playbackPosition,
             parentIndexNumber = if (this is FindroidEpisode) parentIndexNumber else null,
             indexNumber = if (this is FindroidEpisode) indexNumber else null,

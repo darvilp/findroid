@@ -17,6 +17,7 @@ data class FindroidSource(
     val downloadId: Long? = null,
     val defaultAudioStreamIndex: Int? = null,
     val defaultSubtitleStreamIndex: Int? = null,
+    val transcodeSessionId: String? = null,
 )
 
 suspend fun MediaSourceInfo.toFindroidSource(

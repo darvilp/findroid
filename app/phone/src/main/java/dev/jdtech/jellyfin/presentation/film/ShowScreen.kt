@@ -155,14 +155,16 @@ private fun ShowScreenLayout(state: ShowState, onAction: (ShowAction) -> Unit) {
                             text = getShowDateString(show),
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Text(
-                            text =
-                                stringResource(
-                                    CoreR.string.runtime_minutes,
-                                    show.runtimeTicks.div(600000000),
-                                ),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        if (show.runtimeTicks >= 600_000_000L) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        CoreR.string.runtime_minutes,
+                                        show.runtimeTicks.div(600000000),
+                                    ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         show.officialRating?.let { officialRating ->
                             Text(text = officialRating, style = MaterialTheme.typography.bodyMedium)
                         }

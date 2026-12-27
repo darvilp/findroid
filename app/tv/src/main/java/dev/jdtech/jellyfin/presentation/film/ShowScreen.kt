@@ -215,14 +215,16 @@ private fun ShowScreenLayout(
                                     text = getShowDateString(show),
                                     style = MaterialTheme.typography.labelMedium,
                                 )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            CoreR.string.runtime_minutes,
-                                            show.runtimeTicks.div(600000000),
-                                        ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+                                if (show.runtimeTicks >= 600_000_000L) {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                CoreR.string.runtime_minutes,
+                                                show.runtimeTicks.div(600000000),
+                                            ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                                 show.officialRating?.let {
                                     Text(text = it, style = MaterialTheme.typography.labelMedium)
                                 }

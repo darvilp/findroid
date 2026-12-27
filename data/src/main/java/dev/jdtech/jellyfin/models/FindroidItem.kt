@@ -21,7 +21,12 @@ interface FindroidItem {
     val unplayedItemCount: Int?
     val images: FindroidImages
     val chapters: List<FindroidChapter>
+    val isChannelItem: Boolean
+        get() = false
 }
+
+internal val BaseItemDto.isChannelItem: Boolean
+    get() = sourceType == "Channel" || (sourceType == null && channelId != null)
 
 suspend fun BaseItemDto.toFindroidItem(
     jellyfinRepository: JellyfinRepository,
@@ -29,10 +34,18 @@ suspend fun BaseItemDto.toFindroidItem(
 ): FindroidItem? {
     return when (type) {
         BaseItemKind.MOVIE -> toFindroidMovie(jellyfinRepository, serverDatabase)
-        BaseItemKind.EPISODE -> toFindroidEpisode(jellyfinRepository)
-        BaseItemKind.SEASON -> toFindroidSeason(jellyfinRepository)
+        BaseItemKind.VIDEO ->
+            if (isChannelItem) toFindroidMovie(jellyfinRepository, serverDatabase) else null
+        BaseItemKind.EPISODE ->
+            if (isChannelItem && (seriesId == null || seasonId == null))
+                toFindroidMovie(jellyfinRepository, serverDatabase)
+            else toFindroidEpisode(jellyfinRepository)
+        BaseItemKind.SEASON ->
+            if (isChannelItem && seriesId == null) toFindroidFolder(jellyfinRepository)
+            else toFindroidSeason(jellyfinRepository)
         BaseItemKind.SERIES -> toFindroidShow(jellyfinRepository)
         BaseItemKind.BOX_SET -> toFindroidBoxSet(jellyfinRepository)
+        BaseItemKind.CHANNEL_FOLDER_ITEM,
         BaseItemKind.FOLDER -> toFindroidFolder(jellyfinRepository)
         else -> null
     }

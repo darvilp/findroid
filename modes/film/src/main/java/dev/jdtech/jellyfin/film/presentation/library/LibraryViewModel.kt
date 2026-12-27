@@ -38,18 +38,8 @@ constructor(
     }
 
     fun loadItems() {
-        val itemType =
-            when (libraryType) {
-                CollectionType.Movies -> listOf(BaseItemKind.MOVIE)
-                CollectionType.TvShows -> listOf(BaseItemKind.SERIES)
-                CollectionType.BoxSets -> listOf(BaseItemKind.BOX_SET)
-                CollectionType.Mixed,
-                CollectionType.Folders ->
-                    listOf(BaseItemKind.FOLDER, BaseItemKind.MOVIE, BaseItemKind.SERIES)
-                else -> null
-            }
-
-        val recursive = itemType == null || !itemType.contains(BaseItemKind.FOLDER)
+        val itemType = libraryType.itemTypes
+        val recursive = itemType == null || BaseItemKind.FOLDER !in itemType
 
         viewModelScope.launch {
             _state.emit(_state.value.copy(isLoading = true, error = null))
@@ -111,3 +101,25 @@ constructor(
         }
     }
 }
+
+internal val CollectionType.itemTypes: List<BaseItemKind>?
+    get() =
+        when (this) {
+            CollectionType.Movies -> listOf(BaseItemKind.MOVIE)
+            CollectionType.TvShows -> listOf(BaseItemKind.SERIES)
+            CollectionType.BoxSets -> listOf(BaseItemKind.BOX_SET)
+            CollectionType.Mixed,
+            CollectionType.Folders ->
+                listOf(BaseItemKind.FOLDER, BaseItemKind.MOVIE, BaseItemKind.SERIES)
+            CollectionType.Channel ->
+                listOf(
+                    BaseItemKind.CHANNEL_FOLDER_ITEM,
+                    BaseItemKind.FOLDER,
+                    BaseItemKind.MOVIE,
+                    BaseItemKind.SERIES,
+                    BaseItemKind.SEASON,
+                    BaseItemKind.EPISODE,
+                    BaseItemKind.VIDEO,
+                )
+            else -> null
+        }
