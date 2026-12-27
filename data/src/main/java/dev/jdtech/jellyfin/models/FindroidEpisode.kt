@@ -35,6 +35,7 @@ data class FindroidEpisode(
     override val images: FindroidImages,
     override val chapters: List<FindroidChapter>,
     override val trickplayInfo: Map<String, FindroidTrickplayInfo>?,
+    override val isChannelItem: Boolean = false,
 ) : FindroidItem, FindroidSources
 
 fun FindroidEpisode.isAvailableForPlayback(): Boolean = !missing && canPlay
@@ -50,6 +51,7 @@ suspend fun BaseItemDto.toFindroidEpisode(
     }
     return try {
         FindroidEpisode(
+            isChannelItem = isChannelItem,
             id = id,
             name = name.orEmpty(),
             originalTitle = originalTitle,

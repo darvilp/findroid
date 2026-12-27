@@ -32,6 +32,7 @@ data class FindroidMovie(
     override val images: FindroidImages,
     override val chapters: List<FindroidChapter>,
     override val trickplayInfo: Map<String, FindroidTrickplayInfo>?,
+    override val isChannelItem: Boolean = false,
 ) : FindroidItem, FindroidSources
 
 suspend fun BaseItemDto.toFindroidMovie(
@@ -44,6 +45,7 @@ suspend fun BaseItemDto.toFindroidMovie(
         sources.addAll(serverDatabase.getSources(id).map { it.toFindroidSource(serverDatabase) })
     }
     return FindroidMovie(
+        isChannelItem = isChannelItem,
         id = id,
         name = name.orEmpty(),
         originalTitle = originalTitle,

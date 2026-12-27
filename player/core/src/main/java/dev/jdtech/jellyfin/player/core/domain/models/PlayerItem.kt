@@ -22,4 +22,5 @@ data class PlayerItem(
     val defaultAudioStreamIndex: Int? = null,
     val defaultSubtitleStreamIndex: Int? = null,
     val hasServerTrackDefaults: Boolean = false,
+    val transcodeSessionId: String? = null,
 ) : Parcelable

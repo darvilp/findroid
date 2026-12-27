@@ -35,8 +35,6 @@ fun MediaScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
-    LaunchedEffect(true) { viewModel.loadData() }
-
     LaunchedEffect(state.isLoading) { isLoading(state.isLoading) }
 
     LibrariesScreenLayout(

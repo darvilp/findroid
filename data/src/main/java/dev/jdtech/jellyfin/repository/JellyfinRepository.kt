@@ -92,6 +92,7 @@ interface JellyfinRepository {
         itemId: UUID,
         includePath: Boolean = false,
         initialTrackSelection: InitialTrackSelection? = null,
+        isChannelItem: Boolean = false,
     ): List<FindroidSource>
 
     suspend fun getStreamUrl(itemId: UUID, mediaSourceId: String): String

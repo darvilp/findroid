@@ -217,6 +217,7 @@ class JellyfinRepositoryOfflineImpl(
         itemId: UUID,
         includePath: Boolean,
         initialTrackSelection: InitialTrackSelection?,
+        isChannelItem: Boolean,
     ): List<FindroidSource> =
         withContext(Dispatchers.IO) {
             database.getSources(itemId).map { it.toFindroidSource(database) }
