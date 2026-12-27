@@ -146,6 +146,14 @@ constructor(
                                                     optionValues = R.array.languages_values,
                                                     optionsIncludeNull = true,
                                                 ),
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.always_show_subtitles,
+                                                    descriptionStringRes =
+                                                        R.string.always_show_subtitles_summary,
+                                                    backendPreference =
+                                                        appPreferences.alwaysShowSubtitles,
+                                                ),
                                             ),
                                     ),
                                 ),
@@ -208,6 +216,8 @@ constructor(
                                                 PreferenceSwitch(
                                                     nameStringResource =
                                                         R.string.show_user_picker_on_startup,
+                                                    descriptionStringRes =
+                                                        R.string.startup_sign_in_summary,
                                                     supportedDeviceTypes = listOf(DeviceType.TV),
                                                     backendPreference =
                                                         appPreferences.showUserPickerOnStartup,

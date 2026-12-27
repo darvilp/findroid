@@ -32,6 +32,47 @@ class InitialTrackOverrideResolverTest {
             )
 
     @Test
+    fun alwaysShowRespectsOffAndWaitsForSupportedTracks() {
+        val track = runtimeSubtitle()
+        val defaults = item().copy(defaultSubtitleStreamIndex = null)
+        fun resolve(item: PlayerItem, vararg tracks: Track) =
+            InitialTrackOverrideResolver.resolve(
+                item,
+                listOf(subtitle(3)),
+                tracks.toList(),
+                alwaysShowSubtitles = true,
+            )
+        assertEquals(
+            emptyList<InitialTrackOverride>(),
+            resolve(defaults, track.copy(supported = false)),
+        )
+        assertEquals(listOf(InitialTrackOverride.Select(track, false)), resolve(defaults, track))
+        assertEquals(
+            listOf(InitialTrackOverride.Disable(C.TRACK_TYPE_TEXT)),
+            resolve(
+                defaults.copy(initialSubtitleStreamIndex = InitialTrackSelection.SUBTITLE_OFF),
+                track,
+            ),
+        )
+    }
+
+    @Test
+    fun alwaysShowPrefersLocalLanguageThenServerOverArbitraryRuntimeOrder() {
+        val english = runtimeSubtitle()
+        val french = english.copy(groupIndex = 9, label = "French", rawLanguage = "fra")
+        fun resolve(language: String?) =
+            InitialTrackOverrideResolver.resolve(
+                item(),
+                listOf(subtitle(3)),
+                listOf(french, english),
+                preferredSubtitleLanguage = language,
+                alwaysShowSubtitles = true,
+            )
+        assertEquals(listOf(InitialTrackOverride.Select(french, false)), resolve("fr"))
+        assertEquals(listOf(InitialTrackOverride.Select(english, false)), resolve(null))
+    }
+
+    @Test
     fun `server defaults select both tracks without teaching the queue`() {
         assertEquals(
             listOf(

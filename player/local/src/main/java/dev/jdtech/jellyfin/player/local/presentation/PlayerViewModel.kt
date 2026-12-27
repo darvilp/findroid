@@ -75,6 +75,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -327,9 +329,15 @@ constructor(
             override fun isNextMediaItemCommandAvailable(): Boolean =
                 player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
 
-            override fun seekToPreviousMediaItem() = player.seekToPreviousMediaItem()
+            override fun seekToPreviousMediaItem() {
+                updatePlaybackProgress()
+                player.seekToPreviousMediaItem()
+            }
 
-            override fun seekToNextMediaItem() = player.seekToNextMediaItem()
+            override fun seekToNextMediaItem() {
+                updatePlaybackProgress()
+                player.seekToNextMediaItem()
+            }
 
             override fun playWhenReady(): Boolean = player.playWhenReady
 
@@ -703,7 +711,7 @@ constructor(
                         }
 
                         if (segmentsSkipButton || segmentsAutoSkip) {
-                            getSegments(item.itemId)
+                            launch { getSegments(item.itemId) }
                         }
 
                         val previousItem = playlistManager.getPreviousPlayerItem()
@@ -765,6 +773,8 @@ constructor(
                 return
             }
             this.playWhenReady = true
+        } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+            updatePlaybackProgress()
         }
         // Report playback stopped for current item and transition to the next one
         if (
@@ -821,8 +831,15 @@ constructor(
         releasePlayer()
     }
 
+    private fun Tracks.toPlaybackTrackOptions(type: Int): List<Track> =
+        toTrackOptions(
+            type,
+            if (type == C.TRACK_TYPE_TEXT) (player as? MPVPlayer)?.externalSubtitleStreamIndices
+            else null,
+        )
+
     fun currentTrackOptions(trackType: @C.TrackType Int): List<Track> =
-        player.currentTracks.toTrackOptions(trackType)
+        player.currentTracks.toPlaybackTrackOptions(trackType)
 
     /**
      * Select an exact Media3 group/format pair. Passing two null indices disables the type.
@@ -900,12 +917,14 @@ constructor(
         if (tracks.groups.isEmpty()) return
         val item = items.firstOrNull { it.itemId == itemId } ?: return
         val runtimeTracks =
-            tracks.toTrackOptions(C.TRACK_TYPE_AUDIO) + tracks.toTrackOptions(C.TRACK_TYPE_TEXT)
+            tracks.toPlaybackTrackOptions(C.TRACK_TYPE_AUDIO) +
+                tracks.toPlaybackTrackOptions(C.TRACK_TYPE_TEXT)
         val overrides =
             InitialTrackOverrideResolver.resolve(
                 item = item,
                 jellyfinStreams = playlistManager.getMediaStreams(itemId),
                 runtimeTracks = runtimeTracks,
+                alwaysShowSubtitles = appPreferences.getValue(appPreferences.alwaysShowSubtitles),
                 preferredAudioLanguage =
                     appPreferences.getValue(appPreferences.preferredAudioLanguage),
                 preferredSubtitleLanguage =
@@ -1053,8 +1072,8 @@ constructor(
     private fun updateTrackOptions(tracks: Tracks) {
         _uiState.update {
             it.copy(
-                audioTracks = tracks.toTrackOptions(C.TRACK_TYPE_AUDIO),
-                subtitleTracks = tracks.toTrackOptions(C.TRACK_TYPE_TEXT),
+                audioTracks = tracks.toPlaybackTrackOptions(C.TRACK_TYPE_AUDIO),
+                subtitleTracks = tracks.toPlaybackTrackOptions(C.TRACK_TYPE_TEXT),
             )
         }
         updateSynchronizationUiState()
@@ -1218,6 +1237,7 @@ constructor(
     private suspend fun getSegments(itemId: UUID) {
         try {
             val segments = repository.getSegments(itemId)
+            currentCoroutineContext().ensureActive()
             mediaSegmentPlayback.updateSegments(itemId = itemId, segments = segments)
         } catch (e: CancellationException) {
             throw e

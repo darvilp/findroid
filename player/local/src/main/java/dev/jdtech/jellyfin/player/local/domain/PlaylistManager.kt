@@ -36,6 +36,16 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
     private var queueTracks = SeriesTracks()
     private var queueTrackSelectionVersion: Long = 0
     private var currentItemIndex: Int = 0
+    // Returning to the same episode is a new transition, even when its index is unchanged.
+    private var transition = Any()
+
+    private data class LoadedItem(val item: PlayerItem, val streams: List<FindroidMediaStream>)
+
+    private fun register(loaded: LoadedItem): PlayerItem {
+        mediaStreamsByItem[loaded.item.itemId] = loaded.streams
+        playerItems.add(loaded.item)
+        return loaded.item
+    }
 
     suspend fun getInitialItem(
         itemId: UUID,
@@ -46,6 +56,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         seriesPreferenceFor: ((UUID) -> SeriesTrackPreference?)? = null,
     ): PlayerItem? {
         Timber.d("Retrieving initial player item")
+        transition = Any()
         playerItems.clear()
         mediaStreamsByItem.clear()
         seriesPreference = null
@@ -146,14 +157,12 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         val playbackPosition =
             if (!startFromBeginning) initialItem.playbackPositionTicks.div(10000) else 0
         val playerItem =
-            initialItem.toPlayerItem(
+            initialItem.loadPlayerItem(
                 mediaSourceIndex = mediaSourceIndex,
                 playbackPosition = playbackPosition,
                 requestedTrackSelection = initialTrackSelection,
             )
-        playerItems.add(playerItem)
-
-        return playerItem
+        return register(playerItem)
     }
 
     suspend fun getPreviousPlayerItem(): PlayerItem? = getAdjacentPlayerItem(-1)
@@ -161,6 +170,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
     suspend fun getNextPlayerItem(): PlayerItem? = getAdjacentPlayerItem(1)
 
     private suspend fun getAdjacentPlayerItem(offset: Int): PlayerItem? {
+        val request = transition
         val anchor = currentItemIndex
         if (anchor !in items.indices) return null
         val item = items.getOrNull(anchor + offset) ?: return null
@@ -168,7 +178,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
 
         val loaded =
             try {
-                item.toPlayerItem(null, 0L, requestedTrackSelection = null)
+                item.loadPlayerItem(null, 0L, requestedTrackSelection = null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -176,12 +186,12 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 return null
             }
         // A remote skip during the source lookup changes where this item would be inserted.
-        if (currentItemIndex != anchor || playerItems.any { it.itemId == item.id }) return null
-        playerItems.add(loaded)
-        return loaded
+        if (request !== transition || playerItems.any { it.itemId == item.id }) return null
+        return register(loaded)
     }
 
     fun setCurrentMediaItemIndex(itemId: UUID) {
+        transition = Any()
         currentItemIndex = items.indexOfFirst { it.id == itemId }
     }
 
@@ -202,13 +212,16 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             audioTracks.firstOrNull(Track::selected)?.let {
                 RuntimeTrackResolver.resolveSourceStream(it, streams, audioTracks)?.index
             } ?: item.initialAudioStreamIndex ?: item.defaultAudioStreamIndex
-        val selectedSubtitleIndex =
-            subtitleTracks.firstOrNull(Track::selected)?.let {
-                RuntimeTrackResolver.resolveSourceStream(it, streams, subtitleTracks)?.index
-            }
+        val selectedSubtitle = subtitleTracks.firstOrNull(Track::selected)
         val subtitleIndex =
             when {
-                selectedSubtitleIndex != null -> selectedSubtitleIndex
+                selectedSubtitle != null ->
+                    RuntimeTrackResolver.resolveSourceStream(
+                            selectedSubtitle,
+                            streams,
+                            subtitleTracks,
+                        )
+                        ?.index
                 subtitleTracks.isNotEmpty() -> InitialTrackSelection.SUBTITLE_OFF
                 else -> item.initialSubtitleStreamIndex ?: item.defaultSubtitleStreamIndex
             }
@@ -222,17 +235,21 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
 
     suspend fun rebuildPlayerItem(itemId: UUID): PlayerItem? {
         val item = items.firstOrNull { it.id == itemId } ?: return null
+        val request = transition
         return try {
             item
-                .toPlayerItem(
+                .loadPlayerItem(
                     mediaSourceIndex = null,
                     playbackPosition = 0L,
                     requestedTrackSelection = null,
                 )
-                .also { rebuilt ->
+                .let { rebuilt ->
+                    if (request !== transition) return null
                     playerItems.removeAll { it.itemId == itemId }
-                    playerItems.add(rebuilt)
+                    register(rebuilt)
                 }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             Timber.e(error, "Failed to rebuild queued player item %s", itemId)
             null
@@ -272,11 +289,11 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
         )
     }
 
-    private suspend fun FindroidItem.toPlayerItem(
+    private suspend fun FindroidItem.loadPlayerItem(
         mediaSourceIndex: Int?,
         playbackPosition: Long,
         requestedTrackSelection: InitialTrackSelection?,
-    ): PlayerItem {
+    ): LoadedItem {
         Timber.d("Converting FindroidItem ${this.id} to PlayerItem")
         val selectionVersion = queueTrackSelectionVersion
 
@@ -321,7 +338,11 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
             }
         val mediaSource = resolved.source
         if (requestedTrackSelection == null && selectionVersion != queueTrackSelectionVersion) {
-            return toPlayerItem(mediaSourceIndex, playbackPosition, requestedTrackSelection = null)
+            return loadPlayerItem(
+                mediaSourceIndex,
+                playbackPosition,
+                requestedTrackSelection = null,
+            )
         }
         if (candidateSelection != null && resolved.initialTrackSelection == null) {
             Timber.d(
@@ -331,7 +352,6 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 candidateSelection.mediaSourceId,
             )
         }
-        mediaStreamsByItem[id] = mediaSource.mediaStreams
         mediaSource.mediaStreams
             .filter {
                 it.isExternal && it.type == MediaStreamType.SUBTITLE && it.path.isNullOrBlank()
@@ -382,25 +402,27 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                 }
                 else -> null
             }
-        return PlayerItem(
-            name = name,
-            itemId = id,
-            mediaSourceId = mediaSource.id,
-            mediaSourceUri = mediaSource.path,
-            transcodeSessionId = mediaSource.transcodeSessionId,
-            playbackPosition = playbackPosition,
-            parentIndexNumber = if (this is FindroidEpisode) parentIndexNumber else null,
-            indexNumber = if (this is FindroidEpisode) indexNumber else null,
-            indexNumberEnd = if (this is FindroidEpisode) indexNumberEnd else null,
-            externalSubtitles = externalSubtitles,
-            chapters = chapters.toPlayerChapters(),
-            trickplayInfo = trickplayInfo,
-            initialAudioStreamIndex = resolved.initialTrackSelection?.audioStreamIndex,
-            initialSubtitleStreamIndex = resolved.initialTrackSelection?.subtitleStreamIndex,
-            hasServerTrackDefaults = mediaSource.type == FindroidSourceType.REMOTE,
-            defaultAudioStreamIndex = mediaSource.defaultAudioStreamIndex,
-            defaultSubtitleStreamIndex = mediaSource.defaultSubtitleStreamIndex,
-        )
+        val item =
+            PlayerItem(
+                name = name,
+                itemId = id,
+                mediaSourceId = mediaSource.id,
+                mediaSourceUri = mediaSource.path,
+                transcodeSessionId = mediaSource.transcodeSessionId,
+                playbackPosition = playbackPosition,
+                parentIndexNumber = if (this is FindroidEpisode) parentIndexNumber else null,
+                indexNumber = if (this is FindroidEpisode) indexNumber else null,
+                indexNumberEnd = if (this is FindroidEpisode) indexNumberEnd else null,
+                externalSubtitles = externalSubtitles,
+                chapters = chapters.toPlayerChapters(),
+                trickplayInfo = trickplayInfo,
+                initialAudioStreamIndex = resolved.initialTrackSelection?.audioStreamIndex,
+                initialSubtitleStreamIndex = resolved.initialTrackSelection?.subtitleStreamIndex,
+                hasServerTrackDefaults = mediaSource.type == FindroidSourceType.REMOTE,
+                defaultAudioStreamIndex = mediaSource.defaultAudioStreamIndex,
+                defaultSubtitleStreamIndex = mediaSource.defaultSubtitleStreamIndex,
+            )
+        return LoadedItem(item, mediaSource.mediaStreams)
     }
 
     private fun List<FindroidChapter>.toPlayerChapters(): List<PlayerChapter> {

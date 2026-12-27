@@ -11,6 +11,8 @@ import dev.jdtech.jellyfin.player.core.domain.models.Track
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import java.lang.reflect.Proxy
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaStreamType
@@ -59,6 +61,46 @@ class PlaylistEpisodePolicyTest {
 
         playlist.setCurrentMediaItemIndex(second.id)
         assertEquals(third.id, playlist.getNextPlayerItem()?.itemId)
+    }
+
+    @Test
+    fun delayedNextLookupIsDiscardedEvenAfterReturningToTheSameEpisode() = runTest {
+        val first = episode(UUID.randomUUID())
+        val second = episode(UUID.randomUUID())
+        val third = episode(UUID.randomUUID())
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val base = episodeRepository(second, listOf(first, second, third))
+        val repository =
+            object : JellyfinRepository by base {
+                override suspend fun getMediaSources(
+                    itemId: UUID,
+                    includePath: Boolean,
+                    initialTrackSelection: InitialTrackSelection?,
+                    isChannelItem: Boolean,
+                ): List<FindroidSource> {
+                    if (itemId == third.id && started.complete(Unit)) finish.await()
+                    return base.getMediaSources(
+                        itemId,
+                        includePath,
+                        initialTrackSelection,
+                        isChannelItem,
+                    )
+                }
+            }
+        val playlist = PlaylistManager(repository)
+        playlist.getInitialItem(second.id, BaseItemKind.EPISODE)
+        assertEquals(first.id, playlist.getPreviousPlayerItem()?.itemId)
+        val stale = async { playlist.getNextPlayerItem() }
+        started.await()
+        playlist.setCurrentMediaItemIndex(first.id)
+        assertNull(playlist.getNextPlayerItem())
+        playlist.setCurrentMediaItemIndex(second.id)
+        finish.complete(Unit)
+        assertNull(stale.await())
+        assertNull(playlist.getPlaybackTrackReport(third.id))
+        assertEquals(third.id, playlist.getNextPlayerItem()?.itemId)
+        assertNull(playlist.getNextPlayerItem())
     }
 
     @Test

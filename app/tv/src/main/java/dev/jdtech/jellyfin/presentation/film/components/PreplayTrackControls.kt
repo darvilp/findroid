@@ -118,7 +118,10 @@ fun PreplayTrackControls(
                                     defaultIndex = choices?.defaultSubtitleStreamIndex,
                                     kind = PreplayTrackKind.Subtitle,
                                     preferredLanguage = state.preferredSubtitleLanguage,
-                                    hasDefaults = choices != null,
+                                    hasDefaults =
+                                        choices != null &&
+                                            (!state.alwaysShowSubtitles ||
+                                                choices.subtitles.isEmpty()),
                                 )
                             },
                         ),

@@ -20,6 +20,38 @@ class PlaybackReportOwnerTest {
         PlaybackSnapshot(item, position, 1_000, false, PlaybackTrackReport("source-$item", 2, 4))
 
     @Test
+    fun slowCheckpointThenPauseAndSkipRetainTheOutgoingPositionBeforeTheNextStart() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val sent = mutableListOf<PlaybackReport>()
+        val owner =
+            PlaybackReportOwner(
+                StandardTestDispatcher(testScheduler),
+                { report ->
+                    if (report is PlaybackReport.Progress) gate.await()
+                    sent += report
+                },
+            )
+        owner.begin(snapshot())
+        owner.progress(snapshot(position = 400))
+        runCurrent()
+        val paused = snapshot(position = 575).copy(isPaused = true)
+        owner.progress(paused)
+        owner.begin(snapshot(second))
+        runCurrent()
+        assertEquals(1, sent.size)
+        gate.complete(Unit)
+        owner.close()
+        runCurrent()
+        assertEquals(5, sent.size)
+        assertEquals(PlaybackReport.Progress(snapshot(position = 400)), sent[1])
+        assertEquals(PlaybackReport.Progress(paused), sent[2])
+        val stop = sent[3] as PlaybackReport.Stop
+        assertEquals(first, stop.report.itemId)
+        assertEquals(5750000L, stop.report.positionTicks)
+        assertEquals(PlaybackReport.Start(snapshot(second)), sent[4])
+    }
+
+    @Test
     fun `completion waits for accepted progress and rejects progress after terminal close`() =
         runTest {
             val gate = CompletableDeferred<Unit>()

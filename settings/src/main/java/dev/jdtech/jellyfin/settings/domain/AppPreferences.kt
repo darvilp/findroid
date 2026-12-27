@@ -18,6 +18,8 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     val preferredAudioLanguage = Preference<String?>("pref_audio_language", null)
     val preferredSubtitleLanguage = Preference<String?>("pref_subtitle_language", null)
 
+    val alwaysShowSubtitles = Preference("pref_always_show_subtitles", false)
+
     // Interface
     val theme = Preference("pref_theme", "system")
     val dynamicColors = Preference("pref_dynamic_colors", true)

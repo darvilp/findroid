@@ -31,6 +31,7 @@ class StartupPickerSettingsTest {
             val tvPicker = picker(viewModel, DeviceType.TV)
             assertNotNull("TV startup picker setting", tvPicker)
             assertFalse(tvPicker!!.value)
+            assertEquals(R.string.startup_sign_in_summary, tvPicker.descriptionStringRes)
             assertNull(picker(viewModel, DeviceType.PHONE))
         } finally {
             Dispatchers.resetMain()
@@ -51,7 +52,33 @@ class StartupPickerSettingsTest {
 
             val reopened = settingsViewModel(AppPreferences(storage))
             assertEquals(true, picker(reopened, DeviceType.TV)!!.value)
+            preferences.setValue(tvPicker.backendPreference, false)
+            assertFalse(picker(settingsViewModel(AppPreferences(storage)), DeviceType.TV)!!.value)
             assertEquals("synthetic-second-server", preferences.getValue(preferences.currentServer))
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun subtitlesAreOptInAndRememberedOnBothDevices() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            for (device in listOf(DeviceType.TV, DeviceType.PHONE)) {
+                val storage = memoryPreferences()
+                val preferences = AppPreferences(storage)
+                val viewModel = settingsViewModel(preferences)
+                viewModel.loadPreferences(listOf(R.string.settings_category_language), device)
+                val option =
+                    viewModel.state.value.preferenceGroups
+                        .flatMap { it.preferences }
+                        .filterIsInstance<PreferenceSwitch>()
+                        .single { it.backendPreference.backendName == "pref_always_show_subtitles" }
+                assertFalse(option.value)
+                preferences.setValue(option.backendPreference, true)
+                val reopened = AppPreferences(storage)
+                assertEquals(true, reopened.getValue(reopened.alwaysShowSubtitles))
+            }
         } finally {
             Dispatchers.resetMain()
         }

@@ -31,6 +31,7 @@ data class PreplayTrackSelectionState(
     val error: Throwable? = null,
     val preferredAudioLanguage: String? = null,
     val preferredSubtitleLanguage: String? = null,
+    val alwaysShowSubtitles: Boolean = false,
 ) {
     fun initialTrackSelection(expectedItemId: UUID? = null): InitialTrackSelection? {
         val currentChoices = choices ?: return null
@@ -116,6 +117,7 @@ constructor(
         source = null
         val previousState =
             _state.value.copy(
+                alwaysShowSubtitles = preferences.getValue(preferences.alwaysShowSubtitles),
                 preferredAudioLanguage = preferences.getValue(preferences.preferredAudioLanguage),
                 preferredSubtitleLanguage =
                     preferences.getValue(preferences.preferredSubtitleLanguage),

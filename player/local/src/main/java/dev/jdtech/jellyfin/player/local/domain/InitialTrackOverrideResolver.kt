@@ -27,6 +27,7 @@ object InitialTrackOverrideResolver {
         runtimeTracks: List<Track>,
         preferredAudioLanguage: String? = null,
         preferredSubtitleLanguage: String? = null,
+        alwaysShowSubtitles: Boolean = false,
     ): List<InitialTrackOverride> = buildList {
         val audioIndex =
             item.initialAudioStreamIndex
@@ -48,6 +49,26 @@ object InitialTrackOverrideResolver {
             }
         }
         val explicitSubtitle = item.initialSubtitleStreamIndex != null
+        if (alwaysShowSubtitles && !explicitSubtitle) {
+            val preferred = preferredSubtitleLanguage.normalizedLanguage()
+            val available = runtimeTracks.filter { it.type == C.TRACK_TYPE_TEXT && it.supported }
+            val preferredTrack = preferred?.let { language ->
+                available.firstOrNull { it.rawLanguage.normalizedLanguage() == language }
+            }
+            val serverTrack =
+                item.defaultSubtitleStreamIndex?.let { index ->
+                    RuntimeTrackResolver.resolve(index, jellyfinStreams, available)
+                }
+            val subtitle =
+                preferredTrack
+                    ?: serverTrack
+                    ?: available.firstOrNull { it.selected }
+                    ?: available.firstOrNull()
+            // The player may announce sidecars after audio and video. Leave text unapplied
+            // until a usable track exists. Automatic choices must not become series overrides.
+            if (subtitle != null) add(InitialTrackOverride.Select(subtitle, remember = false))
+            return@buildList
+        }
         val useServerSubtitle =
             item.hasServerTrackDefaults && preferredSubtitleLanguage.isNullOrBlank()
         val subtitleIndex =
