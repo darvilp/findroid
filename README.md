@@ -47,7 +47,7 @@ I am developing this application in my spare time.
 ### Features
 - Completely native interface
 - Supported media items: movies, series, seasons, episodes 
-  - Direct play only, (no transcoding)
+  - Direct play only (server-side transcoding is planned)
 - Offline playback / downloads
 - ExoPlayer
   - Video codecs: H.263, H.264, H.265, VP8, VP9, AV1 
@@ -71,13 +71,9 @@ I am developing this application in my spare time.
   - Skip button
   - Auto skip
 
-### Upstream planned features
+## Project scope
 
-This is the upstream project's roadmap. Its Android TV plans are separate from this experimental fork.
-
-- Android TV
-- Websocket connection (Syncplay)
-- Chromecast support
+[Upstream Findroid's scope](docs/scope.md) covers movies and TV shows from official Jellyfin servers. This fork also exposes video channels through Jellyfin's standard channel API on phone and TV.
 
 ### Translating
 [JDTech Weblate](https://weblate.jdtech.dev) is a self-hosted instance of Weblate where you can translate this project and future projects of mine.
