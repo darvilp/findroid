@@ -189,7 +189,7 @@ interface ServerDatabaseDao {
     suspend fun insertEpisode(episode: FindroidEpisodeDto)
 
     @Query("SELECT * FROM episodes WHERE id = :id")
-    suspend fun getEpisode(id: UUID): FindroidEpisodeDto
+    suspend fun getEpisode(id: UUID): FindroidEpisodeDto?
 
     @Query(
         "SELECT * FROM episodes WHERE seriesId = :seriesId ORDER BY parentIndexNumber ASC, indexNumber ASC",

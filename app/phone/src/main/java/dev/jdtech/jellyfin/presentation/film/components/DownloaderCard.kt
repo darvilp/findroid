@@ -117,6 +117,7 @@ fun DownloaderCard(state: DownloaderState, onCancelClick: () -> Unit, onRetryCli
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                 when (state.status) {
                     DownloadManager.STATUS_PENDING,
+                    DownloadManager.STATUS_PAUSED,
                     DownloadManager.STATUS_RUNNING -> {
                         FilledTonalIconButton(onClick = onCancelClick) {
                             Icon(

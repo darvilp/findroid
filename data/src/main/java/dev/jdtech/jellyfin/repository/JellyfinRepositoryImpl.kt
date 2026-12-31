@@ -300,9 +300,12 @@ class JellyfinRepositoryImpl(
                     .items
                     .mapNotNull { it.toFindroidEpisode(this@JellyfinRepositoryImpl, database) }
             } else {
-                database.getEpisodesBySeasonId(seasonId).map {
-                    it.toFindroidEpisode(database, jellyfinApi.userId!!)
-                }
+                database
+                    .getEpisodesBySeasonId(seasonId)
+                    .offlineEpisodePage(seriesId, startItemId, limit)
+                    .map {
+                        it.toFindroidEpisode(database, jellyfinApi.userId!!)
+                    }
             }
         }
 

@@ -157,7 +157,7 @@ fun ItemButtonsBar(
                         }
                     }
                 }
-                if (downloaderState != null && !downloaderState.isDownloading) {
+                if (downloaderState != null && !downloaderState.showDownloadCard) {
                     if (item.isDownloaded()) {
                         FilledTonalIconButton(onClick = { deleteDownloadDialogOpen = true }) {
                             Icon(
@@ -196,7 +196,7 @@ fun ItemButtonsBar(
                 }
             }
             if (downloaderState != null) {
-                AnimatedVisibility(downloaderState.isDownloading) {
+                AnimatedVisibility(downloaderState.showDownloadCard) {
                     Column {
                         DownloaderCard(
                             state = downloaderState,

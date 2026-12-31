@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.FindroidCollection
 import dev.jdtech.jellyfin.models.FindroidEpisode
+import dev.jdtech.jellyfin.models.FindroidEpisodeDto
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidPerson
@@ -28,6 +29,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -67,7 +69,8 @@ class JellyfinRepositoryOfflineImpl(
 
     override suspend fun getEpisode(itemId: UUID): FindroidEpisode =
         withContext(Dispatchers.IO) {
-            database.getEpisode(itemId).toFindroidEpisode(database, jellyfinApi.userId!!)
+            requireNotNull(database.getEpisode(itemId))
+                .toFindroidEpisode(database, jellyfinApi.userId!!)
         }
 
     override suspend fun getLibraries(): List<FindroidCollection> {
@@ -96,12 +99,10 @@ class JellyfinRepositoryOfflineImpl(
         recursive: Boolean,
         sortBy: SortBy,
         sortOrder: SortOrder,
-    ): Flow<PagingData<FindroidItem>> {
-        TODO("Not yet implemented")
-    }
+    ): Flow<PagingData<FindroidItem>> = flowOf(PagingData.empty())
 
     override suspend fun getPerson(personId: UUID): FindroidPerson {
-        TODO("Not yet implemented")
+        throw UnsupportedOperationException("Person details are unavailable offline")
     }
 
     override suspend fun getPersonItems(
@@ -109,12 +110,21 @@ class JellyfinRepositoryOfflineImpl(
         includeTypes: List<BaseItemKind>?,
         recursive: Boolean,
     ): List<FindroidItem> {
-        TODO("Not yet implemented")
+        return emptyList()
     }
 
-    override suspend fun getFavoriteItems(): List<FindroidItem> {
-        TODO("Not yet implemented")
-    }
+    override suspend fun getFavoriteItems(): List<FindroidItem> =
+        withContext(Dispatchers.IO) {
+            val serverId =
+                appPreferences.getValue(appPreferences.currentServer)
+                    ?: return@withContext emptyList()
+            val userId = jellyfinApi.userId ?: return@withContext emptyList()
+            val episodes =
+                database.getEpisodesByServerId(serverId).map {
+                    it.toFindroidEpisode(database, userId)
+                }
+            (getDownloads() + episodes).filter { it.favorite }
+        }
 
     override suspend fun getSearchItems(query: String): List<FindroidItem> {
         return withContext(Dispatchers.IO) {
@@ -186,11 +196,7 @@ class JellyfinRepositoryOfflineImpl(
                         it.toFindroidEpisode(database, jellyfinApi.userId!!)
                     }
                 val indexOfLastPlayed = episodes.indexOfLast { it.played }
-                if (indexOfLastPlayed == -1) {
-                    result.add(episodes.first())
-                } else {
-                    episodes.getOrNull(indexOfLastPlayed + 1)?.let { result.add(it) }
-                }
+                episodes.getOrNull(indexOfLastPlayed + 1)?.let { result.add(it) }
             }
             result.filter { it.playbackPositionTicks == 0L }
         }
@@ -205,12 +211,10 @@ class JellyfinRepositoryOfflineImpl(
         offline: Boolean,
     ): List<FindroidEpisode> =
         withContext(Dispatchers.IO) {
-            val items =
-                database.getEpisodesBySeasonId(seasonId).map {
-                    it.toFindroidEpisode(database, jellyfinApi.userId!!)
-                }
-            if (startItemId != null) return@withContext items.dropWhile { it.id != startItemId }
-            items
+            database
+                .getEpisodesBySeasonId(seasonId)
+                .offlineEpisodePage(seriesId, startItemId, limit)
+                .map { it.toFindroidEpisode(database, jellyfinApi.userId!!) }
         }
 
     override suspend fun getMediaSources(
@@ -224,7 +228,13 @@ class JellyfinRepositoryOfflineImpl(
         }
 
     override suspend fun getStreamUrl(itemId: UUID, mediaSourceId: String): String {
-        TODO("Not yet implemented")
+        return database
+            .getSources(itemId)
+            .firstOrNull {
+                it.id == mediaSourceId && !it.path.endsWith(".download")
+            }
+            ?.path
+            .orEmpty()
     }
 
     override suspend fun getSegments(itemId: UUID): List<FindroidSegment> =
@@ -313,7 +323,7 @@ class JellyfinRepositoryOfflineImpl(
     }
 
     override suspend fun updateDeviceName(name: String) {
-        TODO("Not yet implemented")
+        throw UnsupportedOperationException("Device names cannot be changed offline")
     }
 
     override suspend fun getUserConfiguration(): UserConfiguration? {
@@ -340,3 +350,14 @@ class JellyfinRepositoryOfflineImpl(
         return jellyfinApi.userId!!
     }
 }
+
+internal fun List<FindroidEpisodeDto>.offlineEpisodePage(
+    seriesId: UUID,
+    startItemId: UUID?,
+    limit: Int?,
+): List<FindroidEpisodeDto> =
+    asSequence()
+        .filter { it.seriesId == seriesId }
+        .dropWhile { startItemId != null && it.id != startItemId }
+        .take(limit?.coerceAtLeast(0) ?: Int.MAX_VALUE)
+        .toList()

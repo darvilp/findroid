@@ -10,10 +10,10 @@ data class DownloaderState(
 ) {
     val isDownloading: Boolean
         get() =
-            status in
-                arrayOf(
-                    DownloadManager.STATUS_PENDING,
-                    DownloadManager.STATUS_RUNNING,
-                    DownloadManager.STATUS_FAILED,
-                )
+            status == DownloadManager.STATUS_PENDING ||
+                status == DownloadManager.STATUS_RUNNING ||
+                status == DownloadManager.STATUS_PAUSED
+
+    val showDownloadCard: Boolean
+        get() = isDownloading || status == DownloadManager.STATUS_FAILED
 }

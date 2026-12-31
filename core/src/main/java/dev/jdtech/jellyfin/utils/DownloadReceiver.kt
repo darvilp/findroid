@@ -6,11 +6,7 @@ import android.content.Context
 import android.content.Intent
 import dagger.hilt.android.AndroidEntryPoint
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
-import dev.jdtech.jellyfin.models.FindroidItem
-import dev.jdtech.jellyfin.models.toFindroidEpisode
-import dev.jdtech.jellyfin.models.toFindroidMovie
 import dev.jdtech.jellyfin.models.toFindroidSource
-import dev.jdtech.jellyfin.repository.JellyfinRepository
 import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -24,52 +20,36 @@ class DownloadReceiver : BroadcastReceiver() {
 
     @Inject lateinit var downloader: Downloader
 
-    @Inject lateinit var repository: JellyfinRepository
-
     private val ioScope: CoroutineScope = CoroutineScope(Dispatchers.IO + Job())
 
     override fun onReceive(context: Context, intent: Intent) =
         launchAsync(ioScope) {
-            if (intent.action == "android.intent.action.DOWNLOAD_COMPLETE") {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
-                if (id != -1L) {
-                    val source = database.getSourceByDownloadId(id)
-                    if (source != null) {
-                        val path = source.path.replace(".download", "")
-                        val successfulRename = File(source.path).renameTo(File(path))
-                        if (successfulRename) {
-                            database.setSourcePath(source.id, path)
-                        } else {
-                            val items = mutableListOf<FindroidItem>()
-                            items.addAll(
-                                database.getMovies().map {
-                                    it.toFindroidMovie(database, repository.getUserId())
-                                },
-                            )
-                            items.addAll(
-                                database.getEpisodes().map {
-                                    it.toFindroidEpisode(database, repository.getUserId())
-                                },
-                            )
+            if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return@launchAsync
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            if (id == -1L) return@launchAsync
+            val source = database.getSourceByDownloadId(id)
+            val mediaStream = if (source == null) database.getMediaStreamByDownloadId(id) else null
+            val pending = source?.path ?: mediaStream?.path ?: return@launchAsync
+            if (!pending.endsWith(".download")) return@launchAsync
 
-                            items
-                                .firstOrNull { it.id == source.itemId }
-                                ?.let {
-                                    downloader.deleteItem(it, source.toFindroidSource(database))
-                                }
-                        }
-                    } else {
-                        val mediaStream = database.getMediaStreamByDownloadId(id)
-                        if (mediaStream != null) {
-                            val path = mediaStream.path.replace(".download", "")
-                            val successfulRename = File(mediaStream.path).renameTo(File(path))
-                            if (successfulRename) {
-                                database.setMediaStreamPath(mediaStream.id, path)
-                            } else {
-                                database.deleteMediaStream(mediaStream.id)
-                            }
-                        }
-                    }
+            // Completion broadcasts also arrive for failed transfers. Never promote partial files.
+            val status = downloader.getProgress(id).first
+            if (
+                status != DownloadManager.STATUS_SUCCESSFUL &&
+                    status != DownloadManager.STATUS_FAILED
+            )
+                return@launchAsync
+            val path = pending.removeSuffix(".download")
+            val saved =
+                status == DownloadManager.STATUS_SUCCESSFUL && File(pending).renameTo(File(path))
+            if (source != null) {
+                if (saved) database.setSourcePath(source.id, path)
+                else downloader.deleteItem(source.itemId, source.toFindroidSource(database))
+            } else if (mediaStream != null) {
+                if (saved) database.setMediaStreamPath(mediaStream.id, path)
+                else {
+                    File(pending).delete()
+                    database.deleteMediaStream(mediaStream.id)
                 }
             }
         }
