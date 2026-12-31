@@ -141,7 +141,10 @@ private fun SettingsScreenLayout(
             item(span = { GridItemSpan(this.maxLineSpan) }) { UpdateSettings(updates) }
         }
     }
-    LaunchedEffect(true) { focusRequester.requestFocus() }
+    // Preferences arrive after the first composition. The empty list has no D-pad target.
+    if (state.preferenceGroups.isNotEmpty()) {
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    }
 }
 
 @Preview(device = "id:tv_1080p")
