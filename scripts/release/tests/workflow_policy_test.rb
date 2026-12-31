@@ -26,7 +26,7 @@ class WorkflowPolicyTest < Minitest::Test
     release_steps = jobs.fetch("release").fetch("steps")
     release = release_steps.find { |step| step.fetch("uses", "").start_with?("softprops/action-gh-release@") }
     assert_equal true, release.fetch("with").fetch("draft")
-    assert_equal true, release.fetch("with").fetch("prerelease")
+    assert_equal false, release.fetch("with").fetch("prerelease")
     assert release_steps.any? { |step| step["run"]&.include?("CERTIFICATE_SHA256_PLACEHOLDER") }
     assert release_steps.any? { |step| step["run"]&.include?("FINDROID_TV_RELEASE_TAG") }
     download_index = release_steps.index { |step| step.fetch("uses", "").start_with?("actions/download-artifact@") }
