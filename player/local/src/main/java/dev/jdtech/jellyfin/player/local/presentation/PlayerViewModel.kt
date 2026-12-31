@@ -23,6 +23,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.models.FindroidSegment
 import dev.jdtech.jellyfin.models.FindroidSegmentType
 import dev.jdtech.jellyfin.models.InitialTrackSelection
+import dev.jdtech.jellyfin.models.trickplayTileCount
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
 import dev.jdtech.jellyfin.player.core.domain.models.Track
@@ -70,7 +71,6 @@ import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationDefaults
 import dev.jdtech.jellyfin.settings.domain.MpvSynchronizationKind
 import java.util.UUID
 import javax.inject.Inject
-import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1316,39 +1316,35 @@ constructor(
 
         val trickplay =
             withContext(Dispatchers.Default) {
-                val tileCount =
-                    ceil(
-                            trickplayInfo.thumbnailCount
-                                .toDouble()
-                                .div(trickplayInfo.tileWidth * trickplayInfo.tileHeight),
-                        )
-                        .toInt()
+                val (width, height, columns, rows, count, interval) = trickplayInfo
+                if (width <= 0 || height <= 0 || interval <= 0) return@withContext null
                 val bitmaps = mutableListOf<Bitmap>()
 
-                for (i in 0 until tileCount) {
-                    repository.getTrickplayData(item.itemId, trickplayInfo.width, i)?.let {
-                        byteArray ->
-                        val fullBitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
-                        for (offsetY in
-                            0..<trickplayInfo.height * trickplayInfo.tileHeight step
-                                trickplayInfo.height) {
-                            for (offsetX in
-                                0..<trickplayInfo.width * trickplayInfo.tileWidth step
-                                    trickplayInfo.width) {
-                                val bitmap =
-                                    Bitmap.createBitmap(
-                                        fullBitmap,
-                                        offsetX,
-                                        offsetY,
-                                        trickplayInfo.width,
-                                        trickplayInfo.height,
-                                    )
-                                bitmaps.add(bitmap)
-                            }
+                // Never shift later previews to earlier timestamps when a sheet is missing.
+                sheets@ for (i in 0 until trickplayTileCount(count, columns, rows)) {
+                    val bytes = repository.getTrickplayData(item.itemId, width, i) ?: break
+                    val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: break
+                    for (row in 0 until rows) {
+                        for (column in 0 until columns) {
+                            if (
+                                bitmaps.size == count ||
+                                    column >= sheet.width / width ||
+                                    row >= sheet.height / height
+                            )
+                                break@sheets
+                            bitmaps.add(
+                                Bitmap.createBitmap(
+                                    sheet,
+                                    column * width,
+                                    row * height,
+                                    width,
+                                    height,
+                                ),
+                            )
                         }
                     }
                 }
-                Trickplay(trickplayInfo.interval, bitmaps)
+                if (bitmaps.isEmpty()) null else Trickplay(interval, bitmaps)
             }
         _uiState.update { it.copy(currentTrickplay = trickplay) }
     }

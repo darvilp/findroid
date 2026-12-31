@@ -47,7 +47,14 @@ fun MediaStream.toFindroidMediaStream(jellyfinRepository: JellyfinRepository): F
 }
 
 internal fun String?.toAbsoluteDeliveryUrl(baseUrl: String): String? =
-    this?.let { deliveryUrl -> baseUrl + deliveryUrl }
+    when {
+        isNullOrBlank() -> null
+        startsWith("https://", ignoreCase = true) || startsWith("http://", ignoreCase = true) ->
+            this
+        baseUrl.isBlank() || startsWith("//") || ':' in substringBefore('/').substringBefore('?') ->
+            null
+        else -> baseUrl.trimEnd('/') + "/" + trimStart('/')
+    }
 
 fun FindroidMediaStreamDto.toFindroidMediaStream(): FindroidMediaStream {
     return FindroidMediaStream(

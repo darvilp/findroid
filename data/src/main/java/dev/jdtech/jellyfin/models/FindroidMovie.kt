@@ -71,7 +71,11 @@ suspend fun BaseItemDto.toFindroidMovie(
         trickplayInfo =
             trickplay
                 ?.mapNotNull { (width, info) ->
-                    info?.get(info.keys.max())?.toFindroidTrickplayInfo()?.let { width to it }
+                    info
+                        ?.maxByOrNull { it.key }
+                        ?.value
+                        ?.toFindroidTrickplayInfo()
+                        ?.let { width to it }
                 }
                 ?.toMap(),
     )

@@ -376,12 +376,7 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
                         mediaStream.title,
                         mediaStream.language,
                         mediaStream.path!!.toUri(),
-                        when (mediaStream.codec) {
-                            "subrip" -> MimeTypes.APPLICATION_SUBRIP
-                            "webvtt" -> MimeTypes.APPLICATION_SUBRIP
-                            "ass" -> MimeTypes.TEXT_SSA
-                            else -> MimeTypes.TEXT_UNKNOWN
-                        },
+                        externalSubtitleMimeType(mediaStream.codec),
                         mediaStream.index,
                     )
                 }
@@ -435,3 +430,14 @@ class PlaylistManager @Inject internal constructor(private val repository: Jelly
 internal fun availablePlaylistEpisodes(
     episodes: List<FindroidEpisode>,
 ): List<FindroidEpisode> = episodes.filter(FindroidEpisode::isAvailableForPlayback)
+
+internal fun externalSubtitleMimeType(codec: String): String =
+    when (codec.lowercase()) {
+        "srt",
+        "subrip" -> MimeTypes.APPLICATION_SUBRIP
+        "vtt",
+        "webvtt" -> MimeTypes.TEXT_VTT
+        "ssa",
+        "ass" -> MimeTypes.TEXT_SSA
+        else -> MimeTypes.TEXT_UNKNOWN
+    }

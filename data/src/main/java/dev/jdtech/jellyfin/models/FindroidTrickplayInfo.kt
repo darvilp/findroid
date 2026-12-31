@@ -35,3 +35,10 @@ fun FindroidTrickplayInfoDto.toFindroidTrickplayInfo(): FindroidTrickplayInfo {
         bandwidth = bandwidth,
     )
 }
+
+/** Number of image sheets, including a possible partial final sheet. */
+fun trickplayTileCount(thumbnailCount: Int, tileWidth: Int, tileHeight: Int): Int {
+    if (thumbnailCount <= 0 || tileWidth <= 0 || tileHeight <= 0) return 0
+    val capacity = tileWidth.toLong() * tileHeight
+    return 1 + ((thumbnailCount - 1) / capacity).toInt()
+}

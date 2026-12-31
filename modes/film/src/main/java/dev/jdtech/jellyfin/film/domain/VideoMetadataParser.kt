@@ -91,24 +91,18 @@ object VideoMetadataParser {
                                 else -> null
                             }?.let { displayProfiles.add(it) }
 
-                            /**
-                             * Force stream [org.jellyfin.sdk.model.api.MediaStream.height] and
-                             * [org.jellyfin.sdk.model.api.MediaStream.width] as not null since we
-                             * are inside [MediaStreamType.VIDEO] block
-                             */
-                            resolution.add(
-                                when {
-                                    height!! <= 1080 && width!! <= 1920 -> {
-                                        Resolution.HD
-                                    }
-
-                                    height!! <= 2160 && width!! <= 3840 -> {
-                                        Resolution.UHD
-                                    }
-
-                                    else -> Resolution.SD
-                                },
-                            )
+                            // PlaybackInfo can omit dimensions, particularly for channel streams.
+                            val width = stream.width
+                            val height = stream.height
+                            if (width != null && height != null && width > 0 && height > 0) {
+                                resolution.add(
+                                    when {
+                                        width > 1920 || height > 1080 -> Resolution.UHD
+                                        width >= 1280 || height >= 720 -> Resolution.HD
+                                        else -> Resolution.SD
+                                    },
+                                )
+                            }
 
                             videoCodecs.add(
                                 when (stream.codec.lowercase()) {
