@@ -33,7 +33,7 @@ constructor(private val repository: SetupRepository, private val appPreferences:
 
     private fun setCurrentServer(serverId: String) {
         viewModelScope.launch {
-            repository.setCurrentServer(serverId)
+            if (!repository.setCurrentServer(serverId)) return@launch
 
             appPreferences.setValue(appPreferences.currentServer, serverId)
 

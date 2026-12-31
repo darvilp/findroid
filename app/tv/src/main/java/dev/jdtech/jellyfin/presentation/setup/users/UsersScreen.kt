@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +31,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
+import dev.jdtech.jellyfin.R
 import dev.jdtech.jellyfin.api.JellyfinApi
+import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.dummy.dummyUsers
 import dev.jdtech.jellyfin.presentation.setup.components.UserItem
 import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
@@ -87,7 +90,7 @@ private fun UsersScreenLayout(state: UsersState, onAction: (UsersAction) -> Unit
             modifier = Modifier.fillMaxWidth().align(Alignment.Center),
         ) {
             Text(
-                text = stringResource(id = SetupR.string.users),
+                text = stringResource(id = R.string.whos_watching),
                 style = MaterialTheme.typography.displayMedium,
             )
             Text(
@@ -129,8 +132,13 @@ private fun UsersScreenLayout(state: UsersState, onAction: (UsersAction) -> Unit
                 LaunchedEffect(true) { focusRequester.requestFocus() }
             }
             Spacer(modifier = Modifier.height(MaterialTheme.spacings.large))
-            OutlinedButton(onClick = { onAction(UsersAction.OnAddClick) }) {
-                Text(text = stringResource(id = SetupR.string.users_btn_add_user))
+            Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.default)) {
+                OutlinedButton(onClick = { onAction(UsersAction.OnAddClick) }) {
+                    Text(text = stringResource(id = SetupR.string.users_btn_add_user))
+                }
+                OutlinedButton(onClick = { onAction(UsersAction.OnChangeServerClick) }) {
+                    Text(text = stringResource(id = CoreR.string.manage_servers))
+                }
             }
         }
     }

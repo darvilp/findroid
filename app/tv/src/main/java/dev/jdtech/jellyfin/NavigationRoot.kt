@@ -15,6 +15,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import dev.jdtech.jellyfin.database.SetupState
 import dev.jdtech.jellyfin.models.FindroidSeason
 import dev.jdtech.jellyfin.navigation.navigateOrReuse
 import dev.jdtech.jellyfin.navigation.resumedAction
@@ -41,17 +42,14 @@ import java.util.UUID
 
 @Composable
 fun NavigationRoot(
-    hasServers: Boolean,
-    hasCurrentServer: Boolean,
-    hasCurrentUser: Boolean,
+    setup: SetupState,
     freshLaunch: Boolean,
     showUserPickerOnStartup: Boolean,
 ) {
-    val setupComplete = hasServers && hasCurrentServer && hasCurrentUser
-
-    val setupStartRoute = tvStartDestination(hasServers, hasCurrentServer, false)
-    val start =
-        tvStartDestination(hasServers, hasCurrentServer, hasCurrentUser, showUserPickerOnStartup)
+    val setupComplete = setup.hasCurrentUser
+    val setupStartRoute =
+        tvStartDestination(setup.copy(hasCurrentUser = false), showUserPickerOnStartup)
+    val start = tvStartDestination(setup, showUserPickerOnStartup)
     val backStack = rememberNavBackStack(start)
 
     // The entry decorators hold the per-entry SavedState and ViewModel stores. They must be

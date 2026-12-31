@@ -23,7 +23,7 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
     // Interface
     val theme = Preference("pref_theme", "system")
     val dynamicColors = Preference("pref_dynamic_colors", true)
-    val showUserPickerOnStartup = Preference("pref_show_user_picker_on_startup", false)
+    val showUserPickerOnStartup = Preference("pref_show_user_picker_on_startup", true)
     val homeSuggestions = Preference<Boolean>("home_suggestions", true)
     val homeContinueWatching = Preference<Boolean>("home_continue_watching", true)
     val homeNextUp = Preference<Boolean>("home_next_up", true)
@@ -152,14 +152,13 @@ class AppPreferences @Inject constructor(val sharedPreferences: SharedPreference
 
     /** Emits the current value of [preference] and then emits a new value every time it changes. */
     inline fun <reified T> observe(preference: Preference<T>): Flow<T> = callbackFlow {
-        trySend(getValue(preference))
-
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
-            if (changedKey == preference.backendName) {
+            if (changedKey == null || changedKey == preference.backendName) {
                 trySend(getValue(preference))
             }
         }
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        trySend(getValue(preference))
         awaitClose { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 

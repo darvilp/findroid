@@ -8,20 +8,19 @@ import dev.jdtech.jellyfin.models.Server
 import dev.jdtech.jellyfin.models.User
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MainViewModel
 @Inject
 constructor(private val appPreferences: AppPreferences, private val database: ServerDatabaseDao) :
     ViewModel() {
-    val showUserPickerOnStartup = appPreferences.getValue(appPreferences.showUserPickerOnStartup)
-
     private val _state = MutableStateFlow(MainState())
     val state = _state.asStateFlow()
 
@@ -43,7 +42,7 @@ constructor(private val appPreferences: AppPreferences, private val database: Se
             val serverId = appPreferences.getValue(appPreferences.currentServer)
             serverId?.let { id ->
                 database.getServerWithAddressAndUser(id)?.let { data ->
-                    _uiState.emit(UiState.Normal(data.server, data.user))
+                    _uiState.emit(UiState.Normal(data.server, data.selectedUser()))
                 }
             }
         }
@@ -59,29 +58,9 @@ constructor(private val appPreferences: AppPreferences, private val database: Se
             _state.emit(MainState(isLoading = true))
 
             val setupFlags =
-                appPreferences.observe(appPreferences.currentServer).flatMapLatest { serverId ->
-                    if (serverId == null) {
-                        database.observeServersCount().map { serverCount ->
-                            SetupFlags(
-                                hasServers = serverCount > 0,
-                                hasCurrentServer = false,
-                                hasCurrentUser = false,
-                            )
-                        }
-                    } else {
-                        combine(
-                            database.observeServersCount(),
-                            database.observeServer(serverId),
-                            database.observeServerCurrentUserId(serverId),
-                        ) { serverCount, server, currentUserId ->
-                            SetupFlags(
-                                hasServers = serverCount > 0,
-                                hasCurrentServer = server != null,
-                                hasCurrentUser = currentUserId != null,
-                            )
-                        }
-                    }
-                }
+                appPreferences
+                    .observe(appPreferences.currentServer)
+                    .flatMapLatest(database::observeSetupState)
 
             combine(
                     setupFlags,
@@ -100,12 +79,6 @@ constructor(private val appPreferences: AppPreferences, private val database: Se
                 .collect { mainState -> _state.emit(mainState) }
         }
     }
-
-    private data class SetupFlags(
-        val hasServers: Boolean,
-        val hasCurrentServer: Boolean,
-        val hasCurrentUser: Boolean,
-    )
 }
 
 data class MainState(

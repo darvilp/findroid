@@ -102,7 +102,7 @@ private fun ServersScreenLayout(state: ServersState, onAction: (ServersAction) -
                     items(state.servers) { server ->
                         ServerItem(
                             name = server.server.name,
-                            address = server.addresses.first().address,
+                            address = server.currentAddress().orEmpty(),
                             onClick = { onAction(ServersAction.OnServerClick(server.server.id)) },
                             onLongClick = {
                                 selectedServer = server.server

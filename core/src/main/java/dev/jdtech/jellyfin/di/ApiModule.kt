@@ -38,8 +38,9 @@ object ApiModule {
         runBlocking {
             val serverWithAddressAndUser =
                 database.getServerWithAddressAndUser(serverId) ?: return@runBlocking jellyfinApi
-            val serverAddress = serverWithAddressAndUser.address ?: return@runBlocking jellyfinApi
-            val user = serverWithAddressAndUser.user
+            val serverAddress =
+                serverWithAddressAndUser.selectedAddress() ?: return@runBlocking jellyfinApi
+            val user = serverWithAddressAndUser.selectedUser()
 
             jellyfinApi.initializeSession(serverAddress.address, user?.accessToken, user?.id)
         }

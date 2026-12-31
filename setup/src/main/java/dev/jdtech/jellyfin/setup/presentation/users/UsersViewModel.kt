@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.setup.domain.SetupRepository
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,8 +21,11 @@ class UsersViewModel @Inject constructor(private val repository: SetupRepository
     private val eventsChannel = Channel<UsersEvent>()
     val events = eventsChannel.receiveAsFlow()
 
+    private var loadJob: Job? = null
+
     fun loadUsers() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             val server = repository.getCurrentServer() ?: return@launch
             val users = repository.getUsers(server.id)
             val userIds = users.map { it.id }
@@ -53,9 +57,11 @@ class UsersViewModel @Inject constructor(private val repository: SetupRepository
 
     private fun loginAsUser(userId: UUID) {
         viewModelScope.launch {
-            repository.setCurrentUser(userId)
-
-            eventsChannel.send(UsersEvent.NavigateToHome)
+            if (repository.setCurrentUser(userId)) {
+                eventsChannel.send(UsersEvent.NavigateToHome)
+            } else {
+                loadUsers()
+            }
         }
     }
 

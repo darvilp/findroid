@@ -8,6 +8,8 @@ Starting with v1.2.1-atv.5, Findroid TV checks for stable updates from `darvilp/
 
 Update checks contact GitHub, which receives network information such as your IP address. Findroid TV sends no Jellyfin account details, credentials or watch history to GitHub.
 
+With multiple users saved on the current server, Findroid TV asks who’s watching when you start the app. To sign in as the last user instead, turn off **Ask who’s watching at startup** in **Settings → Interface**. A single saved user signs in automatically.
+
 [Report Android TV feedback](https://github.com/darvilp/findroid/issues/new?template=android-tv-feedback.yml).
 
 ---

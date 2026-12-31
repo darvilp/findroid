@@ -23,14 +23,14 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartupPickerSettingsTest {
     @Test
-    fun `TV offers startup picker off by default and phone does not offer it`() = runTest {
+    fun `TV offers startup picker on by default and phone does not offer it`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {
             val preferences = AppPreferences(memoryPreferences())
             val viewModel = settingsViewModel(preferences)
             val tvPicker = picker(viewModel, DeviceType.TV)
             assertNotNull("TV startup picker setting", tvPicker)
-            assertFalse(tvPicker!!.value)
+            assertEquals(true, tvPicker!!.value)
             assertEquals(R.string.startup_sign_in_summary, tvPicker.descriptionStringRes)
             assertNull(picker(viewModel, DeviceType.PHONE))
         } finally {

@@ -138,7 +138,7 @@ private fun ServersScreenLayout(
                     items(state.servers) { server ->
                         ServerItem(
                             name = server.server.name,
-                            address = server.addresses.first().address,
+                            address = server.currentAddress().orEmpty(),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 onAction(ServersAction.OnServerClick(serverId = server.server.id))
@@ -212,7 +212,7 @@ private fun ServersScreenLayout(
     if (showBottomSheet && selectedServer != null) {
         ServerBottomSheet(
             name = selectedServer!!.server.name,
-            address = selectedServer!!.addresses.first().address,
+            address = selectedServer!!.currentAddress().orEmpty(),
             onAddresses = {
                 showBottomSheet = false
                 onAction(ServersAction.NavigateToAddresses(selectedServer!!.server.id))

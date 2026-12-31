@@ -65,16 +65,32 @@ interface ServerDatabaseDao {
 
     @Query("SELECT COUNT(*) FROM servers") suspend fun getServersCount(): Int
 
-    @Query("SELECT COUNT(*) FROM servers") fun observeServersCount(): Flow<Int>
-
-    @Query("SELECT * FROM servers WHERE id = :id") fun observeServer(id: String): Flow<Server?>
-
-    @Query("SELECT currentUserId FROM servers WHERE id = :id")
-    fun observeServerCurrentUserId(id: String): Flow<UUID?>
+    @Query(
+        """
+        SELECT EXISTS(SELECT 1 FROM servers) AS hasServers,
+               COUNT(s.id) > 0 AS hasCurrentServer,
+               COUNT(CASE WHEN u.id = s.currentUserId THEN 1 END) > 0 AS hasCurrentUser,
+               CASE WHEN COUNT(u.id) = 1 THEN MAX(u.id) END AS singleUserId
+        FROM servers s
+        JOIN serverAddresses a ON a.id = s.currentServerAddressId AND a.serverId = s.id
+        LEFT JOIN users u ON u.serverId = s.id AND LENGTH(TRIM(u.accessToken)) > 0
+        WHERE s.id = :serverId
+        """,
+    )
+    fun observeSetupState(serverId: String?): Flow<SetupState>
 
     @Query("DELETE FROM servers WHERE id = :id") suspend fun deleteServer(id: String)
 
-    @Query("DELETE FROM users WHERE id = :id") suspend fun deleteUser(id: UUID)
+    @Transaction
+    suspend fun deleteUser(id: UUID) {
+        clearCurrentUser(id)
+        deleteUserRecord(id)
+    }
+
+    @Query("UPDATE servers SET currentUserId = NULL WHERE currentUserId = :id")
+    suspend fun clearCurrentUser(id: UUID)
+
+    @Query("DELETE FROM users WHERE id = :id") suspend fun deleteUserRecord(id: UUID)
 
     @Query("DELETE FROM serverAddresses WHERE id = :id") suspend fun deleteServerAddress(id: UUID)
 
@@ -82,7 +98,7 @@ interface ServerDatabaseDao {
     suspend fun updateServerCurrentUser(serverId: String, userId: UUID)
 
     @Query(
-        "SELECT * FROM users WHERE id = (SELECT currentUserId FROM servers WHERE id = :serverId)",
+        "SELECT * FROM users WHERE serverId = :serverId AND id = (SELECT currentUserId FROM servers WHERE id = :serverId)",
     )
     suspend fun getServerCurrentUser(serverId: String): User?
 
